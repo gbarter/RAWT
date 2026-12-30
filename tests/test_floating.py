@@ -8,11 +8,13 @@ import pytest
 
 import rawt
 from rawt import sea
+from rawt.drift import SlowForces
 from rawt.floating import Floating, floating_grid
 from rawt.mooring import MooringLines, catenary, profile, rotation
 from rawt.omdao import PlatformMass, TurbineResponse
 from rawt.platform import Platform, PlatformMember, Strips
 from rawt.turbine import Case, Member, Site, Waves
+from test_drift import wamit
 
 EXAMPLES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "examples")
 
@@ -241,7 +243,7 @@ needs_panels = pytest.mark.skipif(not has_panels(), reason="needs pyHAMS 2")
 PANELS = dict(panels=["center", "outer", "pontoon"], panel_settings=dict(panel=7.0, omega=[0.1, 0.3, 0.45, 0.6, 0.75, 0.9, 1.1, 1.4, 1.8]))
 
 
-@pytest.fixture(scope="module", params=["OC3spar", "VolturnUS-S", "variable ballast", pytest.param("panels", marks=needs_panels)])
+@pytest.fixture(scope="module", params=["OC3spar", "VolturnUS-S", "variable ballast", "table", pytest.param("panels", marks=needs_panels)])
 def analysis(request):
     if request.param == "OC3spar":
         t = turbine("OC3spar")
@@ -253,7 +255,12 @@ def analysis(request):
             elif m.name.startswith("pontoon"):
                 m.ballast = [(0.0, 0.9, None if request.param == "variable ballast" else 1025.0)] if m.name != "pontoon1" else [(0.0, 0.8, 1025.0)]
     t.cases = [Case(16.0, turbulence="B", waves=[Waves(6.0, 10.0, heading=20.0), Waves(2.0, 14.0, heading=-50.0)])]
-    a = Floating(t, **COARSE, **(PANELS if request.param == "panels" else {}))
+    more = PANELS if request.param == "panels" else {}
+    if request.param == "table":  # of slow forces, with yaw and sway
+        w = np.linspace(0.3, 1.8, 6)
+        T = np.exp(-((w[:, None] - w) ** 2) + 0.5j * (w[:, None] - w))[:, :, None, None] * [[1e5, 2e4, 5e4, 1e5, 1e6, 3e5], [5e4, -8e4, 5e4, 2e6, 1e6, 1e5]]
+        more = dict(slow_forces=SlowForces(w, [20.0, -50.0], T))
+    a = Floating(t, **COARSE, **more)
     of = OUTPUTS + (["fill"] if a.fill is not None else [])
     a.run()
     return a, of, a.derivatives(of), a.design
@@ -346,16 +353,14 @@ def test_panels_against_strips():
         Floating(t, panels="mast", **COARSE)
 
 
-@pytest.mark.parametrize("panels", [False, pytest.param(True, marks=needs_panels)])
-def test_against_openfast(panels):
-    """The tower, the mass of the platform and the drag are those of the OpenFAST model; docs/validation.md explains the differences."""
+def as_in_openfast(cases, **options):
+    """The VolturnUS-S with the tower, the mass of the platform and the drag are those of the OpenFAST model; docs/validation.md explains the differences."""
     with open(os.path.join(EXAMPLES, "..", "tests", "data", "openfast_volturnus.json")) as f:
         data = json.load(f)
-    speeds = ["0", "8", "14", "20"]
     t = turbine("VolturnUS-S", outer_column=5165.3)
     t.nacelle = rawt.read(os.path.join(EXAMPLES, "IEA-15-240-RWT.yaml"), os.path.join(EXAMPLES, "monopile.yaml")).nacelle
     t.cases = [Case(float(U) or 0.01, turbulence="B" if U != "0" else 0.0, status="operating" if U != "0" else "parked",
-                    waves=[Waves(data["sea"][U]["height"], data["sea"][U]["period"])]) for U in speeds]
+                    waves=[Waves(data["sea"][U]["height"], data["sea"][U]["period"])]) for U in cases]
     tower, given = t.tower, data["tower"]
     z = tower.ends[0, 2] + tower.s * (tower.ends[1, 2] - tower.ends[0, 2])
     inner = tower.outer - 2 * tower.t
@@ -364,7 +369,7 @@ def test_against_openfast(panels):
     tower.E = np.polyval(line[1], z) / (np.pi / 64 * (tower.outer**4 - inner**4))
     for m in t.part("platform"):
         m.Cd = 1.637 * m.Cd
-    a = Floating(t, panels=panels, n_azimuth=12)
+    a = Floating(t, n_azimuth=12, **options)
     drag = a.platform.strips
     assert np.einsum("ni,ni->", drag.drag, drag.axes[:, :, 0]**2) == pytest.approx(data["platform"]["quadratic_drag_surge"], rel=0.01)
     own, P = data["platform"], a.platform
@@ -373,6 +378,13 @@ def test_against_openfast(panels):
     P.moments[2, 3] = P.moments[3, 2] = own["mass"] * z
     P.volume = own["volume"] * np.array([1.0, 0, 0, own["center_of_buoyancy"]])
     a.balance()
+    return a, data
+
+
+@pytest.mark.parametrize("panels", [False, pytest.param(True, marks=needs_panels)])
+def test_against_openfast(panels):
+    speeds = ["0", "8", "14", "20"]
+    a, data = as_in_openfast(speeds, panels=panels)
     r = a.run()
     degrees = np.array([1, 1, 1, 180 / np.pi, 180 / np.pi, 180 / np.pi])
     if panels:
@@ -386,3 +398,24 @@ def test_against_openfast(panels):
             assert abs(std[i] / c["motion_std"][i] - 1) < limit, (U, i)
         x = np.array([r["moment_" + k][q, 0, 0] for k in ("mean", "std", "del", "max")]) / 1e6 / c["fore_aft"]
         assert np.all(np.abs(x - 1) < ([0.14, 0.2, 0.19, 0.17] if panels else [0.14, 0.28, 0.18, 0.19])), (U, x)
+
+
+def compare_slow(a, data):
+    """Results in waves of 6 m and 10 s without wind over those of OpenFAST with forces of second order."""
+    r, c, degrees = a.run(), data["cases"]["0 with second-order forces"], np.array([1, 1, 180 / np.pi])
+    mean, std = r["platform_mean"][0, [0, 2, 4]] * degrees, r["platform_std"][0, [0, 2, 4]] * degrees
+    moment = np.array([r["moment_" + k][0, 0, 0] for k in ("std", "del", "max")]) / 1e6
+    return mean[0] / c["motion_mean"][0], std / np.array(c["motion_std"])[[0, 2, 4]], moment / c["fore_aft"][1:]
+
+
+@needs_panels
+def test_slow_forces_against_openfast():
+    """With the table that OpenFAST used too.  Without slow forces the platform moves less than half as far, and the mean offset is missing."""
+    a, data = as_in_openfast(["0"], panels=True)
+    mean, std, moment = compare_slow(a, data)
+    assert mean < 0.25 and std[0] < 0.45 and std[2] < 0.65
+    a, data = as_in_openfast(["0"], panels=True, slow_forces=wamit())
+    mean, std, moment = compare_slow(a, data)
+    np.testing.assert_allclose(mean, 1, atol=0.06)
+    np.testing.assert_allclose(std, [1, 1.2, 1], atol=0.07)  # RAWT has less drag in heave
+    np.testing.assert_allclose(moment, 1, atol=0.08)

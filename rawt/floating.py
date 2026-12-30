@@ -1,6 +1,7 @@
 """Analysis of a floating turbine: a rigid platform with moorings, and the flexible tower on it."""
 
 import itertools
+import os
 import warnings
 from dataclasses import replace
 
@@ -9,6 +10,7 @@ from scipy.optimize import brentq
 
 from . import sea, statistics
 from .aero import cross_matrix
+from .drift import SeaForces, SlowForces
 from .fixed import Fixed
 from .mooring import MooringLines, rotation
 from .panels import PanelMethod
@@ -37,7 +39,11 @@ class FloatingResponse(Response):
 
     def __init__(self, state, *arguments):
         self.state = state
+        self.n_slow = 6 if state["slow"] is not None else 0
         super().__init__(*arguments)
+
+    def slow_spectrum(self, f):
+        return self.state["slow"].spectrum(f)
 
     def _water_loads(self, A, P, R):
         s, T, w = self.state, self.tower, self.w
@@ -47,6 +53,8 @@ class FloatingResponse(Response):
         To[:3, 3:] = -cross_matrix(-T.model.get("xyz")[0])  # motion of the origin from that of the foot
         ff = np.ix_(range(len(w)), foot, foot)
         A[ff] += To.T @ s["stiffness"] @ To
+        if self.n_slow:
+            P[:, foot, self.first - 6:self.first] = To.T
         panels = s["panels"]
         if panels is not None:
             self._between = by_a, by_b, by_x = panels.interpolation(w)
@@ -54,9 +62,9 @@ class FloatingResponse(Response):
             a = np.tensordot(by_a, panels.added_mass, 1) - panels.added_mass[0]
             A[ff] += To.T @ (1j * w[:, None, None] * np.tensordot(by_b, panels.damping, 1) - w[:, None, None] ** 2 * a) @ To
             for j, k in enumerate(self._heading):
-                P[:, foot, 6 + len(T.dry) + j] += by_x @ panels.excitation[:, k] @ To
+                P[:, foot, self.first + j] += by_x @ panels.excitation[:, k] @ To
         strips, waves, n = s["strips"], self.sea.waves, len(s["strips"])
-        first = 6 + len(T.dry)
+        first = self.first
         U = np.zeros((len(w), n, 3, len(waves)), complex)  # velocity of the water along the axes of the strips
         if len(waves):
             coefficient = np.ones((len(w), n), complex)
@@ -80,6 +88,9 @@ class FloatingResponse(Response):
         cross = np.sqrt(half[:, 0] * half[:, 1])
         b, Bs = np.zeros((n, 4)), np.zeros((n, 3, 3))
         weight, S = self.weight, self.S
+        S_fast = S[:, :first, :first].copy()  # the velocity of the slow motions is small, and is left out
+        S_fast[:, first - self.n_slow:, first - self.n_slow:] = 0
+        self.S_fast = S_fast
         for step in range(200):
             Bo = np.einsum("nai,nab,nbj->ij", G, Bs, G)
             Fd = np.einsum("nai,nab,wnbj->wij", G, Bs, U)
@@ -88,7 +99,7 @@ class FloatingResponse(Response):
             x = np.linalg.solve(np.eye(6) + iw * Hff @ Bo, x)
             # covariance of the relative velocity at each strip
             y = x[:, :, :first]
-            Cx = np.einsum("w,wia,wab,wjb->ij", weight * w**2, y, S[:, :first, :first], y.conj(), optimize=True).real
+            Cx = np.einsum("w,wia,wab,wjb->ij", weight * w**2, y, S_fast, y.conj(), optimize=True).real
             C = np.einsum("nai,ij,nbj->nab", G, Cx, G)
             for j in range(len(waves)):
                 v = U[..., j] - 1j * w[:, None, None] * np.einsum("nai,wi->wna", G, x[:, :, first + j])
@@ -119,7 +130,7 @@ class FloatingResponse(Response):
         if hasattr(self, "_shared"):
             return self._shared
         s, T, w, strips = self.state, self.tower, self.w, self.state["strips"]
-        waves, n, first, site = self.sea.waves, len(strips), 6 + len(T.dry), T.turbine.site
+        waves, n, first, site = self.sea.waves, len(strips), self.first, T.turbine.site
         nw, J = len(w), len(waves)
         out = {}
         # velocity of the water and pressure of each wave (wave, w, strip, 4), and their derivatives with respect to the position
@@ -135,8 +146,7 @@ class FloatingResponse(Response):
         h, y = self.platform()
         out["y"] = y
         out["compliance"] = Hc = y @ self.Phi_I[self.foot].T @ self.To.T
-        Sw = self.S[:, :first, :first]
-        A = Sw @ np.conj(np.swapaxes(h[:, :, :first], 1, 2))  # (w, load, 6)
+        A = self.S_fast @ np.conj(np.swapaxes(h[:, :, :first], 1, 2))  # (w, load, 6)
         out["wind_load"], out["wind_motion"] = A, self.Y[:, :, :first] @ A
         weight, iw = self.weight, 1j * w
         Xw = h[:, :, :first] @ A  # x S x^H
@@ -216,7 +226,7 @@ class FloatingResponse(Response):
         z = self._prepare()
         strips, a, half = self.state["strips"], self.state["strips"].axes, self.state["strips"].drag
         n, nd, J = len(strips), len(T.dry), len(self.sea.waves)
-        first, iw = 6 + nd, 1j * w
+        first, iw = self.first, 1j * w
         P, b = z["P"], self.drag_factors
         cross = np.sqrt(half[:, 0] * half[:, 1])
         q = 2 * self.weight[:, None] * (self.f[:, None] ** np.array(statistics.ORDERS) @ seeds)
@@ -283,7 +293,7 @@ class FloatingResponse(Response):
             left, right = Ys @ self.Phi_I.T, Xs @ self.Phi_I.T
             node = np.einsum("w,wri,wri->i", iw, left, right).real
             g = np.zeros((T.n_cases, T.n))
-            g[self.case, T.dry] = -node @ (share_x + 0.5 * share_y) + np.einsum("wre,wre->e", left @ share_x, Vs[:, :, 6:first]).real
+            g[self.case, T.dry] = -node @ (share_x + 0.5 * share_y) + np.einsum("wre,wre->e", left @ share_x, Vs[:, :, 6:6 + nd]).real
             # platform
             Yo, Xo = Ys @ to, Xs @ to
             D = np.einsum("w,wra,wrb->ab", -iw, Yo, Xo).real
@@ -317,7 +327,8 @@ class Floating(Fixed):
 
     The platform is rigid.  Its loads in waves come from strip theory unless `panels` is given: Morison's equation, the pressure on the ends of the members, and the correction of
     MacCamy and Fuchs for members with the option `diffraction`.  Drag is linearized with the motion in all waves and wind.  The moorings are elastic catenaries
-    without dynamics, linearized at the mean position.  The mean position includes large offsets on the moorings; the drift by waves is left out.
+    without dynamics, linearized at the mean position.  The mean position includes large offsets on the moorings, and the drift by waves if `slow_forces`
+    is given.
 
     Parameters are those of `Fixed`, and
 
@@ -330,6 +341,9 @@ class Floating(Fixed):
         input, or all if none has it; or the first letters of their names.  By default only strips are used
     panel_settings : dict
         arguments of `rawt.panels.PanelMethod`: panel, omega
+    slow_forces : str or rawt.drift.SlowForces
+        forces of second order by the differences of the frequencies of waves: a file in the format of WAMIT (.12d, .10d) made for this platform, or a table.
+        They do not change with the design
 
     Ballast without a density is sea water, of the amount that keeps the platform at its draft: `fill` is the filled fraction of its space.
     """
@@ -337,7 +351,8 @@ class Floating(Fixed):
     supports = ("floating",)
     n_frequencies = 8  # six of the platform, and two of the tower
 
-    def __init__(self, turbine, damping=0.01, frequencies=None, spacing=2.5, panels=False, panel_settings=None, **options):
+    def __init__(self, turbine, damping=0.01, frequencies=None, spacing=2.5, panels=False, panel_settings=None, slow_forces=None, **options):
+        self._slow, self._seas = slow_forces, None
         self.spacing, self._panel_names, self._panel_settings = spacing, panels, panel_settings or {}
         damping = damping if np.ndim(damping) else [(0.07, 0.0), (0.15, damping)]
         if frequencies is None:
@@ -360,6 +375,19 @@ class Floating(Fixed):
         self.tower.more_interface = np.arange(2, 6)  # together with x and y, all motions of the foot
         self.diffraction = np.concatenate([np.full(n, m.member.diffraction and m.member.circular) for n, m in zip(self.platform.counts, self.platform.members)])
         self.balance()
+
+    def _slow_forces(self, q):
+        """The slow forces of the waves in a load case, or None."""
+        if self._slow is None or not self.turbine.cases[q].waves:
+            return None
+        if self._seas is None:
+            self._seas = {}
+            if isinstance(self._slow, (str, os.PathLike)):
+                site = self.turbine.site
+                self._slow = SlowForces.read(self._slow, site.rho_water, site.gravity)
+        if q not in self._seas:
+            self._seas[q] = SeaForces(self._slow, self.turbine.cases[q].waves)
+        return self._seas[q]
 
     def _panel_members(self):
         chosen = self._panel_names
@@ -412,9 +440,11 @@ class Floating(Fixed):
         fixed = np.array([0, 0, up[0], up[2], -up[1], 0])
         self.mean, self.states = [], []
         for q in range(T.n_cases):
+            slow = self._slow_forces(q)
+            drift = slow.mean if slow else np.zeros(6)
             Y = np.zeros(6)
             for _ in range(50):
-                F = fixed + (self.lines.force(Y) + K0 @ Y if self.lines else 0.0)
+                F = fixed + drift + (self.lines.force(Y) + K0 @ Y if self.lines else 0.0)
                 for name, value in (("arm_force", F[:3]), ("node_force", F[3:])):
                     name = "case{}.{}".format(q, name)
                     x = T.model.get(name)
@@ -439,7 +469,7 @@ class Floating(Fixed):
             if abs(X[2]) > 0.5 and q == 0:
                 warnings.warn("the platform rests {:.2f} m from its position in the input; its loads in waves are those of the input".format(X[2]))
             self.mean.append(X)
-            self.states.append(dict(stiffness=Km - K0, strips=P.strips, diffraction=self.diffraction, panels=self.panels))
+            self.states.append(dict(stiffness=Km - K0, strips=P.strips, diffraction=self.diffraction, panels=self.panels, slow=slow))
 
     # ---- design and derivatives ----
     @property

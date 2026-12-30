@@ -245,7 +245,8 @@ Stage 4 is written: pyHAMS 2 has the radiation and excitation solver for deep an
 uses it. Open: pressures on the hull.
 Strip theory stays the default: it needs no further package, takes a fraction of the time, and is good for spars and for the slow motions in wind. Platforms with large pontoons or
 closely spaced columns, and any optimization of the shape of the hull, should use the panel method.
-Next: second-order wave forces (stage 5), which decide surge and the loads of the moorings in high waves.
+Stage 5 has begun: tables of slow second-order wave forces from WAMIT can be read (`slow_forces`), and agree with OpenFAST. Next: compute them, from slender-body theory with the added mass
+of the panels and the drift from the waves far away (pyHAMS 2).
 
 | Stage | Content | Result |
 |---|---|---|

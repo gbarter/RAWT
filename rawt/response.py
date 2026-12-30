@@ -121,6 +121,7 @@ class Response:
     The loads are those at the hub (6), the wind at the elements above the water, and the elevation of each wave.
     """
 
+    n_slow = 0  # number of slow forces of the waves on a platform
     DIRECTIONS = np.array([[1.0, 0.0], [0.0, 1.0], [np.sqrt(0.5), np.sqrt(0.5)]])
     # variances xx, yy and covariance xy of a vector from its variances in these directions
     COVARIANCE = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [-0.5, -0.5, 1.0]])
@@ -136,7 +137,8 @@ class Response:
         self.rotor = dynamics(self.w)
         n, nd, dry = len(f), len(tower.dry), tower.dry
         U, height = tower.U[case], tower.turbine.rotor.hub_height
-        S = np.zeros((len(self.f), 6 + nd + len(waves), 6 + nd + len(waves)), complex)
+        self.first = first = 6 + nd + self.n_slow  # number of the loads before those of the waves
+        S = np.zeros((len(self.f), first + len(waves), first + len(waves)), complex)
         if hub_spectrum is not None:
             S[:n, :6, :6] = hub_spectrum(f)
         if sigma > 0:  # the wind at the elements of the tower; it is taken as independent of that at the rotor
@@ -144,7 +146,9 @@ class Response:
         for k, i in enumerate(use):
             S[n + k, :6, :6] = 0.5 * np.outer(lines[i], lines[i].conj())
         for k, x in enumerate(waves):
-            S[:n, 6 + nd + k, 6 + nd + k] = sea.spectrum(f, x)
+            S[:n, first + k, first + k] = sea.spectrum(f, x)
+        if self.n_slow:
+            S[:n, 6 + nd:first, 6 + nd:first] = self.slow_spectrum(f)
         self.S = S
         self.sea = Sea(tower, waves, self.w)
         self.solve()

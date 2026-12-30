@@ -158,5 +158,21 @@ What the comparison showed:
 - **Fore-aft loads are on the high side** with the panel method, by 4 to 16% for fatigue.
 - **Open: side-side fatigue is too high**, by 27 to 83%. The difference is above 0.2 Hz, in the first side-side mode of the tower at 0.50 Hz. At 8 m/s the sixth multiple of the rotor speed
   (0.57 Hz) is near it.
-- **Second-order wave forces** are not in RAWT. With them (difference frequencies from WAMIT), OpenFAST with waves of 6 m and no wind has a standard deviation of surge of 1.28 m instead of 0.47 m, of pitch of 0.62
-  instead of 0.33 degrees, and a mean surge of 2.3 m instead of 0.4 m. The fatigue of the tower grows by only 5%. Loads of moorings and extreme offsets in high waves need them.
+
+### Slow wave forces of second order
+
+Waves of 6 m and 10 s without wind, with the difference frequencies of second order in both codes, from the WAMIT table of the reference turbine (`slow_forces`):
+
+| Result | OpenFAST | RAWT, first order only | RAWT, with slow forces |
+|---|---|---|---|
+| mean surge (m) | 2.28 | 0.4 | 2.35 |
+| surge, std. (m) | 1.28 | 0.47 | 1.22 |
+| heave, std. (m) | 0.52 | 0.49 | 0.63 |
+| pitch, std. (deg) | 0.62 | 0.34 | 0.61 |
+| fore-aft moment at the foot of the tower, std. (MNm) | 72 | 69 | 74 |
+| fore-aft fatigue (MNm) | 139 | 137 | 143 |
+
+- Slow forces decide the surge, the mean offset and the pitch in high waves, and hardly change the fatigue of the tower.
+- Newman's approximation, which only needs the mean drift, is good for surge (1.22 m) but not for the slow pitch: 0.37 degrees in all, as if there were no slow moment.
+- Heave is larger because the vertical drag of RAWT's input is about half of that in the OpenFAST model.
+- The largest values are those of a normal distribution. Slow drift has a longer tail, so extreme offsets are too low.
