@@ -15,8 +15,9 @@ class Fixed:
     ----------
     turbine : rawt.Turbine
         with load cases, the mass of nacelle and rotor, and the inertia of the rotor
-    damping : float
-        of the structure and soil, as a fraction of critical damping
+    damping : float, or list of (Hz, ratio)
+        of the structure and soil, as a fraction of critical damping.  A list gives the ratio for the frequency of the motion, with linear
+        interpolation, for example [(0.3, 0.01), (0.6, 0.03)]: 1% up to 0.3 Hz, and 3% from 0.6 Hz
     slope : float
         of the S-N curve, for damage equivalent loads
     duration : float

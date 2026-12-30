@@ -39,6 +39,7 @@ J = a.derivatives(["moment_del"])         # also with respect to pile_diameter a
 In addition to the above: any number of long-crested seas with their own directions (JONSWAP or Pierson-Moskowitz), loads from Morison's equation with
 the diffraction correction of MacCamy and Fuchs, drag linearized with the motion caused by all waves and the wind together, added mass, sea water inside the pile,
 and soil as springs along the pile, with damping. The derivatives include the change of the linearized drag.
+The damping ratio of the structure is one number, or a list of (Hz, ratio), such as `Monopile(t, damping=[(0.3, 0.01), (0.6, 0.03)])`.
 Not included: currents, breaking and nonlinear waves, loads above the still water line, damping by radiated waves, scour and marine growth.
 
 `examples/optimize_monopile.py` finds the lightest tower and pile together.

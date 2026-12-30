@@ -1,4 +1,5 @@
 """Waves, soil, and the response of a turbine on a monopile."""
+import json
 import os
 
 import numpy as np
@@ -10,7 +11,7 @@ from rawt import sea
 from rawt.fixed import Monopile, Onshore
 from rawt.omdao import FixedResponse, TowerStress, TubeMass
 from rawt.soil import pile_springs
-from rawt.turbine import Waves
+from rawt.turbine import Case, Waves
 
 EXAMPLES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "examples")
 OUTPUTS = ("moment_mean", "moment_std", "moment_del", "moment_max", "motion_std", "acceleration_max", "frequency")
@@ -92,7 +93,7 @@ def test_soft_and_stiff_soil():
 @pytest.fixture(scope="module")
 def monopile():
     t = turbine([2], soil_profile="parabolic", soil_damping=0.02)
-    return Monopile(t, n_elements=8, n_azimuth=12)
+    return Monopile(t, damping=[(0.3, 0.01), (0.6, 0.03)], n_elements=8, n_azimuth=12)
 
 
 def test_waves_only():
@@ -173,6 +174,18 @@ def test_derivatives(monopile, name):
         np.testing.assert_allclose(J[o, name] @ d, fd, rtol=2e-4, atol=1e-4 * np.abs(fd).max(), err_msg=o)
 
 
+def test_damping_by_frequency():
+    t = turbine([1], soil_shear_modulus=None)
+    a, b, c = [Monopile(t, damping=x, n_elements=6, n_azimuth=6) for x in (0.01, [(0.1, 0.01), (1.0, 0.01)], [(0.3, 0.01), (0.31, 0.04)])]
+    x, y, z = a.run(), b.run(), c.run()
+    np.testing.assert_allclose(x["moment_del"], y["moment_del"], rtol=1e-12)
+    assert np.all(z["moment_del"][0, 0] < x["moment_del"][0, 0])
+    # below 0.3 Hz only the linearized drag of the water changes a little
+    slow = a.responses[0].f <= 0.3
+    p, q = a.responses[0].bending_spectrum[slow], c.responses[0].bending_spectrum[slow]
+    assert np.all(np.abs(p - q) < 1e-3 * p.max(axis=0))
+
+
 def test_components():
     t = turbine([3], soil_shear_modulus=None)
     p = om.Problem(reports=False)
@@ -197,6 +210,29 @@ def test_components():
     for o in of:
         fd = (values[1][o] - values[0][o]) / 2e-4
         np.testing.assert_allclose(J[o, "pile_thickness"] @ d, fd, rtol=1e-3, atol=1e-3 * np.abs(fd).max())
+
+
+@pytest.mark.parametrize("model, std, damage", [("waves", 0.10, 0.10), ("rigid", 0.17, 0.15), ("full", 0.20, 0.19)])
+def test_against_openfast(model, std, damage):
+    """The differences are explained in docs/validation.md; side-side at 8 m/s is an open point, with its own limit."""
+    with open(os.path.join(EXAMPLES, "..", "tests", "data", "openfast_iea15_monopile.json")) as f:
+        data = json.load(f)
+    speeds = list(data[model])
+    t = turbine(soil_shear_modulus=None, gravity=9.81)
+    wind = model != "waves"
+    t.cases = [Case(float(U) if wind else 0.1, turbulence="B" if wind else 0.0, status="operating" if wind else "parked",
+                    waves=[Waves(data["sea"][U]["height"], data["sea"][U]["period"])]) for U in speeds]
+    a = Monopile(t, damping=[(0.3, 0.0078), (0.6, 0.038)], n_elements=10)
+    r = a.run()
+    for q, U in enumerate(speeds):
+        for place, e in (("mudline", 0), ("tower", a.tower.joint)):
+            for i, name in enumerate(("fore_aft", "side_side") if wind else ("fore_aft",)):
+                mean, s, d, _ = np.array(data[model][U][place + "_" + name]) * 1e6
+                _, s_error, d_error, _ = np.array(data[model][U][place + "_" + name + "_error"]) * 1e6
+                more = 0.13 if U == "8" else 0.0
+                assert abs(r["moment_mean"][q, e, i] / mean - 1) < 0.16
+                assert abs(r["moment_std"][q, e, i] / s - 1) < std + more + s_error / s
+                assert abs(r["moment_del"][q, e, i] / d - 1) < damage + more + d_error / d
 
 
 def test_refused_input():

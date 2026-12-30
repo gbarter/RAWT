@@ -110,8 +110,8 @@ class Response:
         periodic loads at the hub
     sigma : float
         standard deviation of the wind, for the drag of the tower
-    damping : float
-        of the structure, as a fraction of critical damping
+    damping : float, or list of (Hz, ratio)
+        of the structure, as a fraction of critical damping.  A list gives the ratio for the frequency of the motion, with linear interpolation
     waves : list of rawt.turbine.Waves
         independent of each other
 
@@ -129,6 +129,7 @@ class Response:
         self.f = np.concatenate((f, [at[i] for i in use]))
         self.weight = np.concatenate((trapezoid(f), np.ones(len(use))))
         self.w = 2 * np.pi * self.f
+        self.complex = 1 + 2j * self.ratio(self.f)  # factor of the stiffness
         self.rotor = dynamics(self.w)
         n, nd, dry = len(f), len(tower.dry), tower.dry
         U, height = tower.U[case], tower.turbine.rotor.hub_height
@@ -145,6 +146,10 @@ class Response:
         self.sea = Sea(tower, waves, self.w)
         self.solve()
 
+    def ratio(self, f):
+        """Damping ratio of the structure for motion with frequencies f (Hz)."""
+        return np.interp(f, *np.transpose(self.damping)) if np.ndim(self.damping) else np.full(np.shape(f), float(self.damping))
+
     # ---- solution ----
     def solve(self):
         T, w = self.tower, self.w
@@ -158,8 +163,7 @@ class Response:
         if lam[0] <= 0:
             raise RuntimeError("the tower is not stable under its mean loads")
         self.frequencies = np.sqrt(lam) / (2 * np.pi)
-        h = 1 + 2j * self.damping
-        self.D = 1 / (lam * h - w[:, None] ** 2)
+        self.D = 1 / (lam * self.complex[:, None] - w[:, None] ** 2)
         skew = 0.5 * (a.stiffness - a.stiffness.T)
         top = np.arange(N - 6, N)
         # where motion causes further forces: the top, then x and y at the other nodes
@@ -262,7 +266,7 @@ class Response:
         """Warn if the frequencies are too far apart for the resonances."""
         f, n = self.f, np.argmax(np.diff(self.f) <= 0) + 1 if np.any(np.diff(self.f) <= 0) else len(self.f)
         for x in self.frequencies:
-            if f[0] < x < f[n - 1] and np.interp(x, f[: n - 1], np.diff(f[:n])) > 2 * self.damping * x * 1.01:
+            if f[0] < x < f[n - 1] and np.interp(x, f[: n - 1], np.diff(f[:n])) > 2 * self.ratio(x) * x * 1.01:
                 warnings.warn("the frequencies are too far apart for the resonance at {:.3f} Hz".format(x))
                 return
 
@@ -291,7 +295,7 @@ class Response:
         K, M = self._KM.element_stiffness[e, row], self._KM.element_mass_matrix[e, row]  # (output, 12)
         at = 6 * e[:, None] + np.arange(12)
         cK, cM = np.einsum("oi,oim->om", K, self.Phi[at]), np.einsum("oi,oim->om", M, self.Phi[at])
-        c = cK * (1 + 2j * self.damping) - self.w[:, None, None] ** 2 * cM
+        c = cK * self.complex[:, None, None] - self.w[:, None, None] ** 2 * cM
         return self._outputs(c)
 
     MOTIONS = ("displacement x", "displacement y", "acceleration x", "acceleration y", "rotor speed", "pitch", "torque")
@@ -320,7 +324,6 @@ class Response:
         (wet element, 3) of the linearized drag of the water per length, xx, yy and xy.
         """
         T, w, name = self.tower, self.w, "case{}.".format(self.case)
-        damp = 1 + 2j * self.damping
         q = 2 * self.weight[:, None] * (self.f[:, None] ** np.array(statistics.ORDERS) @ seeds)  # (w, output)
         x = np.einsum("wml,wol->wom", self.Y, v, optimize=True)  # modal response
         e, row = self._rows()
@@ -335,18 +338,18 @@ class Response:
                 yield {}, {}, np.zeros((n, 3))
                 continue
             qy = q[:, o, None] * y[:, o]
-            once = qy.T @ x[:, o]
+            once, damped = qy.T @ x[:, o], (self.complex[:, None] * qy).T @ x[:, o]
             parts = lambda z, sign: np.concatenate((z.real, sign * z.imag))
             twice = parts(w[:, None] ** 2 * qy, -1).T @ parts(x[:, o], 1)  # the real part
-            sym, plain = -(damp * once).real, -once.real
+            sym, plain = -damped.real, -once.real
             WK = self.Phi @ (0.5 * (sym + sym.T) + 0.5 * (plain - plain.T)) @ self.Phi.T
             WM = self.Phi @ twice @ self.Phi.T
             weights = {name + "stiffness": WK, name + "mass_matrix": 0.5 * (WM + WM.T)}
             if bending:
                 at = 6 * e[o] + np.arange(12)
-                qx = (q[:, o] @ x[:, o]), ((q[:, o] * w**2) @ x[:, o])
+                qx = ((q[:, o] * self.complex) @ x[:, o]), ((q[:, o] * w**2) @ x[:, o])
                 We, Wm = np.zeros((T.n, 12, 12)), np.zeros((T.n, 12, 12))
-                We[e[o], row[o]] = self.Phi[at] @ (damp * qx[0]).real
+                We[e[o], row[o]] = self.Phi[at] @ qx[0].real
                 Wm[e[o], row[o]] = -self.Phi[at] @ qx[1].real
                 weights[name + "element_stiffness"], weights[name + "element_mass_matrix"] = We, Wm
             left, right = y[:, o] @ self.Phi_I.T, x[:, o] @ self.Phi_I.T
