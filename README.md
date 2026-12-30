@@ -4,7 +4,7 @@ Frequency domain analysis of onshore, monopile and floating wind turbines with e
 [gradframe](https://github.com/gbarter/gradframe) and CCBlade 2.
 
 **In development.** Turbines on land and on monopiles work: response to turbulent wind and waves, with fatigue and extreme loads. Floating
-turbines work too, but still without derivatives; see `PLAN.md`.
+turbines work with strip theory and are not yet compared with OpenFAST; see `PLAN.md`.
 
 ## Turbines on land
 
