@@ -11,20 +11,23 @@ RAWT divided by OpenFAST, bending moments at the ground:
 
 | Wind (m/s) | Model | Direction | Mean | Std. deviation | Damage equivalent | Largest |
 |---|---|---|---|---|---|---|
-| 8 | rigid | fore-aft | 1.13 | 1.06 | 1.14 | 1.24 |
-| 8 | rigid | side-side | 1.10 | 0.86 | 0.85 | 0.93 |
-| 14 | rigid | fore-aft | 1.02 | 0.97 | 1.10 | 0.99 |
-| 14 | rigid | side-side | 1.02 | 1.08 | 1.13 | 1.11 |
-| 20 | rigid | fore-aft | 1.04 | 0.96 | 1.02 | 0.97 |
-| 20 | rigid | side-side | 0.99 | 0.95 | 1.00 | 1.03 |
-| 8 | full | fore-aft | 1.08 | 1.05 | 1.15 | 1.24 |
-| 8 | full | side-side | 1.15 | 0.93 | 0.92 | 1.00 |
-| 14 | full | fore-aft | 1.06 | 0.88 | 0.98 | 0.96 |
-| 14 | full | side-side | 1.02 | 0.96 | 0.99 | 1.04 |
-| 20 | full | fore-aft | 1.09 | 0.89 | 0.95 | 0.92 |
-| 20 | full | side-side | 0.95 | 0.82 | 0.84 | 0.91 |
+| 8 | rigid | fore-aft | 1.13 | 1.06 | 1.06 | 1.24 |
+| 8 | rigid | side-side | 1.10 | 0.86 | 0.82 | 0.93 |
+| 14 | rigid | fore-aft | 1.02 | 0.97 | 1.03 | 0.99 |
+| 14 | rigid | side-side | 1.02 | 1.08 | 1.10 | 1.11 |
+| 20 | rigid | fore-aft | 1.04 | 0.96 | 0.97 | 0.97 |
+| 20 | rigid | side-side | 0.99 | 0.95 | 0.96 | 1.03 |
+| 8 | full | fore-aft | 1.08 | 1.05 | 1.09 | 1.24 |
+| 8 | full | side-side | 1.15 | 0.93 | 0.90 | 1.00 |
+| 14 | full | fore-aft | 1.06 | 0.88 | 0.94 | 0.96 |
+| 14 | full | side-side | 1.02 | 0.96 | 0.97 | 1.04 |
+| 20 | full | fore-aft | 1.09 | 0.89 | 0.89 | 0.92 |
+| 20 | full | side-side | 0.95 | 0.82 | 0.81 | 0.91 |
 
 The statistical error of the reference is 1 to 3% fore-aft and up to 12% for side-side fatigue at 8 m/s.
+
+Fatigue values of 2026-12-30 replace those of the first version, which were 2 to 7% too low for OpenFAST: the count of cycles had missed peaks at which the
+rounded output has two equal values.
 
 What the comparison showed:
 

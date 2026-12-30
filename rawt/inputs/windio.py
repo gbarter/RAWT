@@ -52,7 +52,7 @@ def _column(c, name, materials):
     shape, n = c["outer_shape"], len(s)
     drag = _at(shape["cd"], s) if "cd" in shape else np.full(n, 0.5)
     return Member(name, name, p[[0, -1]], along / along[-1], _at(shape["outer_diameter"], s), t, E, G, rho, np.repeat(drag[:, None], 2, axis=1), np.ones((n, 2)),
-                  np.zeros(n), np.zeros(n), np.zeros(n), np.zeros(n), diffraction=name == "monopile")
+                  np.zeros(n), np.zeros(n), np.zeros(n), np.zeros(n), diffraction=name == "monopile", flooded=name == "monopile")
 
 
 def _platform(c, materials):

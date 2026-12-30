@@ -146,10 +146,10 @@ def test_monopile():
     assert t.support == "monopile" and t.site.depth == 30 and t.site.soil_shear_modulus == 140e6
     pile = t.monopile
     assert (pile.ends[0, 2], pile.ends[1, 2]) == (-75, 15) and pile.diffraction
-    np.testing.assert_allclose(pile.Cd, 0.8)
+    np.testing.assert_allclose(pile.Cd, 1.0)
     np.testing.assert_allclose(t.tower.ends[0], pile.ends[1])
     assert t.transition_mass == 1e5
-    assert t.cases[1].waves[0].heading == 30
+    assert t.cases[3].waves[0].heading == 30
     with pytest.raises(ValueError, match="water depth"):
         read("IEA-15-240-RWT.yaml")
 

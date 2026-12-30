@@ -1,4 +1,4 @@
-"""Analysis of a turbine on land."""
+"""Analysis of a turbine that stands on the ground: on land or on a monopile."""
 
 import numpy as np
 
@@ -7,40 +7,41 @@ from .aero import RotorModel
 from .response import Response, RotorDynamics, frequency_grid
 from .tower import TowerModel
 
-INPUTS = ("diameter", "thickness", "nacelle")
-BENDING = ("mean", "std", "del", "max")
 
-
-class Onshore:
-    """Response of a turbine on land in its load cases.
+class Fixed:
+    """Response of a turbine on land or on a monopile in its load cases.
 
     Parameters
     ----------
     turbine : rawt.Turbine
         with load cases, the mass of nacelle and rotor, and the inertia of the rotor
     damping : float
-        of the structure, as a fraction of critical damping
+        of the structure and soil, as a fraction of critical damping
     slope : float
         of the S-N curve, for damage equivalent loads
     duration : float
         time (s) for the largest values
     n_elements : int
-        of the tower
+        of the tower, see `tower.TowerModel`
     frequencies : array_like (Hz), optional
         by default those of the turbine, or `response.frequency_grid()`
     n_azimuth, tower_shadow, multiples
         see `aero.RotorModel`; and the number of multiples of the blade passing frequency for turbulence
     """
 
+    supports = ("onshore", "monopile")
+
     def __init__(self, turbine, damping=0.01, slope=4.0, duration=600.0, n_elements=20, frequencies=None, n_azimuth=36, tower_shadow=True, multiples=3,
                  periodic=True):
-        if turbine.support != "onshore":
-            raise ValueError("this turbine is not on land: its support is {}".format(turbine.support))
+        if turbine.support not in self.supports:
+            raise ValueError("this analysis is for turbines with the support {}, not {}".format(" or ".join(self.supports), turbine.support))
         if not turbine.cases:
             raise ValueError("the turbine has no load cases")
         for c in turbine.cases:
             if c.yaw or c.wind_heading:
                 raise ValueError("wind from the side is not implemented yet: yaw and wind_heading must be 0")
+            if c.current:
+                raise ValueError("currents are not implemented yet: current must be 0")
         self.turbine, self.damping, self.slope, self.duration = turbine, damping, slope, duration
         self.f = np.asarray(turbine.frequencies if frequencies is None and turbine.frequencies is not None else frequency_grid() if frequencies is None else frequencies, float)
         self.multiples, self.periodic = multiples, periodic
@@ -68,12 +69,26 @@ class Onshore:
         turns = op.Omega / 60 * self.turbine.rotor.n_blades * np.arange(1, len(h.harmonics) + 1)
         lines = h.harmonics if self.periodic else np.zeros_like(h.harmonics)
         return Response(self.tower, q, lambda w: RotorDynamics(self.turbine, h, self.tower.hub, w), self.f, spectrum if self.sigma[q] > 0 else None,
-                        (lines, turns), self.sigma[q], self.damping)
+                        (lines, turns), self.sigma[q], self.damping, self.turbine.cases[q].waves if len(self.tower.wet) else ())
 
-    def set(self, diameter=None, thickness=None, nacelle=None):
-        """Change the design: outer diameter and wall thickness (m) at the positions of the tower, and nacelle: mass, cg (3), inertia (6)."""
+    @property
+    def design(self):
+        """The design by name: outer `diameter` and wall `thickness` (m) at the positions of the tower, `pile_diameter` and `pile_thickness` at
+        those of the pile, and `nacelle`: mass, cg (3), inertia (6)."""
         T = self.tower
-        T.set(T.outer if diameter is None else diameter, T.t if thickness is None else thickness, nacelle)
+        return {k: x.copy() for k, x in T.split(np.concatenate((T.outer, T.t, T.nacelle))).items()}
+
+    def set(self, **values):
+        """Change the design, with the names of `design`."""
+        T, now = self.tower, self.design
+        unknown = set(values) - set(now)
+        if unknown:
+            raise ValueError("unknown inputs: {}".format(", ".join(sorted(unknown))))
+        now |= {k: v for k, v in values.items() if v is not None}
+        outer, t = T.outer.copy(), T.t.copy()
+        for p, at in T.parts.items():
+            outer[at], t[at] = now[p + "diameter"], now[p + "thickness"]
+        T.set(outer, t, now["nacelle"])
         self._result = None
 
     def run(self):
@@ -113,33 +128,28 @@ class Onshore:
         return res
 
     def derivatives(self, of=("moment_del", "moment_max", "motion_std"), cases=None):
-        """Derivatives {(of, input): array (case, ..., input)} of results of `run`, with inputs diameter, thickness and nacelle."""
+        """Derivatives {(of, input): array (case, ..., input)} of results of `run`, with the inputs of `design`."""
         res, T = self.run(), self.tower
-        sizes = dict(diameter=len(T.outer), thickness=len(T.t), nacelle=10)
-        J = {(o, i): np.zeros(res[o].shape + (n,)) for o in of for i, n in sizes.items()}
+        size = 2 * len(T.outer) + 10
+        J = {o: np.zeros(res[o].shape + (size,)) for o in of}
         for q in range(len(self.operations)) if cases is None else cases:
             r, (h, y, v, m), (hm, ym, vm, mm) = self._parts[q]
-
-            def fill(o, index, weights, drag):
-                d = np.zeros((T.n_cases, T.n))
-                d[q] = drag
-                for i, x in T.reverse(weights, d).items():
-                    J[o, i][(q,) + index] = x
+            random = any(o not in ("moment_mean", "frequency") for o in of)
+            water = r.water_drag_derivatives() if len(T.wet) and random else None
 
             for o in of:
                 kind = o.split("_")[-1]
                 if o == "moment_mean":
-                    for e in range(T.n):
-                        for j, (column, sign) in enumerate(((4, 1.0), (5, -1.0))):
-                            w = np.zeros((T.n, 6))
-                            w[e, column] = sign
-                            fill(o, (e, j), {"case{}.section_forces".format(q): w}, 0.0)
+                    w = np.zeros((2 * T.n, T.n, 6))
+                    e = np.arange(T.n)
+                    w[2 * e, e, 4], w[2 * e + 1, e, 5] = 1.0, -1.0
+                    J[o][q] = T.reverse([({"case{}.section_forces".format(q): x}, {}) for x in w]).reshape(J[o][q].shape)
                 elif o == "frequency":
-                    f = r.frequencies[:4]
-                    for i in range(4):
-                        p, x = r.Phi[:, i], 1 / (8 * np.pi**2 * f[i])
-                        W = np.outer(p, p) * x
-                        fill(o, (i,), {"case{}.stiffness".format(q): W, "case{}.mass_matrix".format(q): -W * (2 * np.pi * f[i]) ** 2}, 0.0)
+                    items = []
+                    for i, f in enumerate(r.frequencies[:4]):
+                        W = np.outer(r.Phi[:, i], r.Phi[:, i]) / (8 * np.pi**2 * f)
+                        items.append(({"case{}.stiffness".format(q): W, "case{}.mass_matrix".format(q): -W * (2 * np.pi * f) ** 2}, {}))
+                    J[o][q] = T.reverse(items)
                 else:
                     moment = o.startswith("moment")
                     parts, M = ((h, y, v), m) if moment else ((hm, ym, vm), mm)
@@ -160,12 +170,36 @@ class Onshore:
                         keep[2:4] = True
                         seeds = seeds * keep
                     mean = np.sign(res["moment_mean"][q]).ravel()
-                    for k, (weights, drag) in enumerate(r.adjoint(*parts, seeds, moment)):
-                        if not weights:
-                            continue
-                        if o == "moment_max":
-                            w = np.zeros((T.n, 6))
-                            w[k // 2, 4 + k % 2] = mean[k] * (1.0 if k % 2 == 0 else -1.0)
-                            weights["case{}.section_forces".format(q)] = w
-                        fill(o, (k // 2, k % 2) if moment else (k - 2,) if o == "acceleration_max" else (k,), weights, drag)
-        return J
+                    items = r.adjoint(*parts, seeds, moment)
+                    if o == "moment_max":
+                        items = self._with_mean(items, q, mean)
+                    x, by_water = r.reverse(items)
+                    if water is not None:
+                        x = x + by_water @ water
+                    J[o][q] = (x[2:4] if o == "acceleration_max" else x).reshape(J[o][q].shape)
+        return {(o, i): x for o in of for i, x in T.split(J[o]).items()}
+
+    def _with_mean(self, items, q, sign):
+        """Add the size of the mean moments to the results of `Response.adjoint`."""
+        for k, (weights, other, water) in enumerate(items):
+            w = np.zeros((self.tower.n, 6))
+            w[k // 2, 4 + k % 2] = sign[k] * (1.0 if k % 2 == 0 else -1.0)
+            yield {**weights, "case{}.section_forces".format(q): w}, other, water
+
+
+class Onshore(Fixed):
+    """`Fixed` for turbines on land."""
+
+    supports = ("onshore",)
+
+
+class Monopile(Fixed):
+    """`Fixed` for turbines on a monopile.
+
+    The soil acts as springs along the pile, or the pile is clamped at the sea floor if the site has no `soil_shear_modulus`.  Waves are linear.
+    Their loads come from Morison's equation, with the correction of MacCamy and Fuchs for large diameters if the pile has the option `diffraction`.
+    The drag is linearized with the velocity of the water relative to the pile in all waves and wind together.  Forces of waves above the still
+    water line, breaking waves and the damping by radiated waves are left out.
+    """
+
+    supports = ("monopile",)

@@ -8,7 +8,7 @@ import numpy as np
 import openmdao.api as om
 
 import rawt
-from rawt.omdao import OnshoreResponse, TowerMass, TowerStress
+from rawt.omdao import FixedResponse, TubeMass, TowerStress
 
 SLOPE = 5.0  # of the S-N curve for more than 1e7 cycles
 YEARS = 20.0
@@ -22,11 +22,11 @@ def problem(n_elements=10):
     turbine = rawt.read(os.path.join(here, "IEA-3.4-130-RWT.yaml"), os.path.join(here, "onshore.yaml"))
     p = om.Problem(reports=False)
     m = p.model
-    response = OnshoreResponse(turbine=turbine, outputs=("moment_del", "moment_max", "frequency"), settings=dict(slope=SLOPE, n_elements=n_elements))
-    m.add_subsystem("mass", TowerMass(turbine=turbine), promotes=["*"])
+    response = FixedResponse(turbine=turbine, outputs=("moment_del", "moment_max", "frequency"), settings=dict(slope=SLOPE, n_elements=n_elements))
+    m.add_subsystem("mass", TubeMass(turbine=turbine), promotes=["*"])
     m.add_subsystem("response", response, promotes=["*"])
     tower = turbine.tower
-    model = rawt.onshore.Onshore(turbine, n_elements=n_elements).tower
+    model = rawt.fixed.Onshore(turbine, n_elements=n_elements).tower
     m.add_subsystem("stress", TowerStress(tower=model, probability=[0.6, 0.3, 0.08, 0.02], slope=SLOPE), promotes=["*"])
     m.add_subsystem("slenderness", om.ExecComp("ratio = diameter / thickness", ratio=np.ones(len(tower.t)), diameter=dict(val=tower.outer, units="m"),
                                               thickness=dict(val=tower.t, units="m"), has_diag_partials=True), promotes=["*"])

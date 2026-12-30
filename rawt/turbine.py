@@ -102,6 +102,7 @@ class Member:
     rigid: bool = False
     panels: bool = False  # hydrodynamic loads from the panel method
     diffraction: bool = False  # MacCamy-Fuchs correction of strip theory
+    flooded: bool = False  # sea water inside, up to the still water level
     ballast: list = field(default_factory=list)  # (s1, s2, density), density None if variable
     caps: list = field(default_factory=list)  # (s, thickness, inner size)
 
@@ -151,6 +152,9 @@ class Site:
     gravity: float = 9.80665
     soil_shear_modulus: float | None = None  # None: clamped
     soil_poisson: float = 0.4
+    soil_profile: str = "uniform"  # stiffness over depth: uniform, parabolic or linear
+    soil_factor: float = 2.0  # sideways stiffness per length / Young's modulus of the soil
+    soil_damping: float = 0.0  # energy lost in a cycle / (2 pi largest elastic energy), sideways, on top of the damping of the structure
     foundation: np.ndarray | None = None  # stiffness (6, 6) or its diagonal at the foot of a tower on land, None: clamped
 
 

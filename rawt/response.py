@@ -1,15 +1,17 @@
 """Linear response of a tower with a rotor on top to random and periodic loads, with adjoint derivatives.
 
 The equations of the tower are solved in its own vibration modes, all of them, so that this is not an approximation.  Motions at a few degrees
-of freedom cause further forces: aerodynamic damping, gyroscopic moments, and the control of the rotor.  They are added afterwards.
+of freedom cause further forces: aerodynamic damping, gyroscopic moments, the control of the rotor, and the drag of the water.  They are added
+afterwards.
 """
 
+import itertools
 import warnings
 
 import numpy as np
 from scipy.linalg import eigh
 
-from . import statistics, wind
+from . import sea, statistics, wind
 from .aero import cross_matrix
 from .control import Controller
 
@@ -75,6 +77,22 @@ class RotorDynamics:
         self.transfer = self.transfer - by_speed[:, :, None] * self.speed_load[:, None, :]
 
 
+class Sea:
+    """Waves of one condition, for a unit amplitude at frequencies w (rad/s).
+
+    velocity (w, element, wave): of the undisturbed water, in the direction of the wave, averaged over the elements in the water
+    """
+
+    def __init__(self, tower, waves, w):
+        site, wet = tower.turbine.site, tower.wet
+        self.k = sea.wave_number(w, site.depth, site.gravity) if len(waves) else np.zeros(len(w))
+        u = sea.element_velocity(w, self.k, tower.z[wet], tower.z[wet + 1], site.depth) if len(waves) and len(wet) else np.zeros((len(w), len(wet)))
+        self.velocity = u[:, :, None] * np.ones(len(waves))
+        a = np.radians([x.heading for x in waves])
+        self.direction = np.array([np.cos(a), np.sin(a)])  # (2, wave)
+        self.waves = waves
+
+
 class Response:
     """Response in one condition.
 
@@ -94,11 +112,17 @@ class Response:
         standard deviation of the wind, for the drag of the tower
     damping : float
         of the structure, as a fraction of critical damping
+    waves : list of rawt.turbine.Waves
+        independent of each other
+
+    The loads are those at the hub (6), the wind at the elements above the water, and the elevation of each wave.
     """
 
-    ANGLES = ("fore-aft", "side-side")
+    DIRECTIONS = np.array([[1.0, 0.0], [0.0, 1.0], [np.sqrt(0.5), np.sqrt(0.5)]])
+    # variances xx, yy and covariance xy of a vector from its variances in these directions
+    COVARIANCE = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [-0.5, -0.5, 1.0]])
 
-    def __init__(self, tower, case, dynamics, f, hub_spectrum, harmonics, sigma, damping):
+    def __init__(self, tower, case, dynamics, f, hub_spectrum, harmonics, sigma, damping, waves=()):
         self.tower, self.case, self.dynamics, self.damping, self.sigma = tower, case, dynamics, damping, sigma
         lines, at = harmonics
         use = [i for i in range(len(at)) if at[i] > 0 and np.any(lines[i])]
@@ -106,16 +130,19 @@ class Response:
         self.weight = np.concatenate((trapezoid(f), np.ones(len(use))))
         self.w = 2 * np.pi * self.f
         self.rotor = dynamics(self.w)
-        n, nt = len(f), tower.n
+        n, nd, dry = len(f), len(tower.dry), tower.dry
         U, height = tower.U[case], tower.turbine.rotor.hub_height
-        S = np.zeros((len(self.f), 6 + nt, 6 + nt), complex)
+        S = np.zeros((len(self.f), 6 + nd + len(waves), 6 + nd + len(waves)), complex)
         if hub_spectrum is not None:
             S[:n, :6, :6] = hub_spectrum(f)
         if sigma > 0:  # the wind at the elements of the tower; it is taken as independent of that at the rotor
-            S[:n, 6:, 6:] = wind.line_loads(f, 0.5 * (tower.z[1:] + tower.z[:-1]) - tower.z[0], np.max(U), sigma, height)
+            S[:n, 6:6 + nd, 6:6 + nd] = wind.line_loads(f, 0.5 * (tower.z[dry] + tower.z[dry + 1]) - tower.ground, np.max(U), sigma, height)
         for k, i in enumerate(use):
             S[n + k, :6, :6] = 0.5 * np.outer(lines[i], lines[i].conj())
+        for k, x in enumerate(waves):
+            S[:n, 6 + nd + k, 6 + nd + k] = sea.spectrum(f, x)
         self.S = S
+        self.sea = Sea(tower, waves, self.w)
         self.solve()
 
     # ---- solution ----
@@ -136,42 +163,100 @@ class Response:
         skew = 0.5 * (a.stiffness - a.stiffness.T)
         top = np.arange(N - 6, N)
         # where motion causes further forces: the top, then x and y at the other nodes
-        inner = np.array([6 * i + j for j in (0, 1) for i in range(0 if 0 in free else 1, T.n)], int)
-        self.I = np.concatenate((top, inner))
+        soil = T.soil_nodes() * T.turbine.site.soil_damping
+        used = np.zeros(T.n + 1, bool)
+        for e in (T.dry, T.wet):
+            used[e] = used[e + 1] = True
+        used |= soil > 0
+        used[-1] = False
+        used[0] &= 0 in free
+        nodes = np.flatnonzero(used)
+        self.I = np.concatenate((top, 6 * nodes, 6 * nodes + 1))
         rest = skew.copy()
         rest[np.ix_(self.I, self.I)] = 0
         if np.abs(rest).max() > 1e-9 * np.abs(a.stiffness).max():
             raise RuntimeError("the stiffness matrix is not symmetric away from the top of the tower")
-        nI, nw = len(self.I), len(w)
+        nI, nw, nd = len(self.I), len(w), len(T.dry)
+        place = {int(i): k for k, i in enumerate(self.I)}
+        # nodes from elements, in x and y: half of the load goes to each end
+        share = np.zeros((2, nI, T.n))
+        self._soil = np.zeros((nI, T.n + 1))
+        for j in range(2):
+            for i in range(T.n + 1):
+                k = place.get(6 * i + j)
+                if k is not None:
+                    share[j, k, max(i - 1, 0):i + 1] = 0.5
+                    self._soil[k, i] = 1.0
+        self._share = share
         A = np.zeros((nw, nI, nI), complex) + skew[np.ix_(self.I, self.I)]
         A[:, :6, :6] += self.rotor.impedance
-        # drag of the tower: elements to their nodes
-        d = T.drag()[self.case] * T.length
-        self._ux = np.array([np.flatnonzero(self.I == 6 * i)[0] if 6 * i in self.I else -1 for i in range(T.n + 1)])
-        self._uy = np.array([np.flatnonzero(self.I == 6 * i + 1)[0] if 6 * i + 1 in self.I else -1 for i in range(T.n + 1)])
-        share = np.zeros((nI, T.n))  # nodes from elements
-        for e in range(T.n):
-            for i in (e, e + 1):
-                if self._ux[i] >= 0:
-                    share[self._ux[i], e] += 0.5
-        self._share_x = share
-        self._share_y = np.zeros_like(share)
-        for e in range(T.n):
-            for i in (e, e + 1):
-                if self._uy[i] >= 0:
-                    self._share_y[self._uy[i], e] += 0.5
+        d = (T.drag()[self.case] * T.length)[T.dry]  # drag of the tower
+        x, y = share[:, :, T.dry]
         k = np.arange(nI)
-        A[:, k, k] += 1j * w[:, None] * (share @ d + 0.5 * self._share_y @ d)
-        P = np.zeros((nw, nI, 6 + T.n), complex)
+        A[:, k, k] += 1j * w[:, None] * (x @ d + 0.5 * y @ d) + 1j * (self._soil @ soil)
+        P = np.zeros((nw, nI, self.S.shape[1]), complex)
         P[:, :6, :6] = self.rotor.transfer
-        P[:, :, 6:] = share * d
-        self.A, self.P = A, P
+        P[:, :, 6:6 + nd] = x * d
         self.Phi_I = self.Phi[self.I]
         m = self.Phi.shape[1]
         R = (self.D @ (self.Phi_I[:, None, :] * self.Phi_I[None, :, :]).reshape(-1, m).T).reshape(nw, nI, nI)
+        if len(T.wet):
+            self._water_loads(A, P, R)
+        self.A, self.P = A, P
         self.N = np.linalg.inv(np.eye(nI) + A @ R)
         self.Y = self.D[:, :, None] * (self.Phi_I.T @ (self.N @ P))  # modal response to unit loads: (w, mode, load)
         self._check()
+
+    def _inertia(self, D, derivative=False):
+        """Load per length for a unit acceleration of the water: (w, wet element), and its derivative with respect to the diameters."""
+        T, site = self.tower, self.tower.turbine.site
+        area, C = site.rho_water * np.pi / 4 * D**2, 1 + T.Ca[T.wet]
+        if not T.turbine.monopile.diffraction:
+            C = C * np.ones((len(self.w), 1))
+            return area * C if not derivative else 2 * area / D * C
+        c, dc = sea.diffraction(self.sea.k[:, None] * D / 2, derivative=True)
+        return area * C / 2 * c if not derivative else area * C / 2 * (2 * c / D + dc * self.sea.k[:, None] / 2)
+
+    def _water_loads(self, A, P, R):
+        """Add the loads of the waves to P, and the linearized drag of the water to A and P."""
+        T, w, wet, water = self.tower, self.w, self.tower.wet, self.sea
+        n, nw, at = len(wet), len(w), slice(6 + len(T.dry), None)
+        L, D = T.length[wet], T.D[wet]
+        W = np.concatenate(self._share[:, :, wet], axis=1)  # nodes from elements: x, then y
+        self._W = W
+        U = np.zeros((nw, 2 * n, P.shape[2]), complex)  # velocity of the water
+        U[:, :, at] = (water.velocity[:, None] * water.direction[:, None, :]).reshape(nw, 2 * n, -1)
+        self._U = U
+        accelerate = (1j * w[:, None] * self._inertia(D))[:, None, :, None] * U.reshape(nw, 2, n, -1)
+        P += W @ (np.tile(L, 2)[:, None] * accelerate.reshape(U.shape))
+        # motion without drag, and its change by forces on the elements.  The drag then needs only small matrices
+        H = R @ np.linalg.inv(np.eye(len(A[0])) + A @ R)
+        s = 1j * w[:, None, None]
+        v0, G = U - s * (W.T @ H @ P), s * (W.T @ H @ W) * np.tile(L, 2)
+        V0 = v0 @ self.S @ np.conj(np.swapaxes(v0, 1, 2))
+        half = 0.5 * T.turbine.site.rho_water * T.Cd[wet] * D
+        i, one = np.arange(n), np.eye(2 * n)
+        B, C, old = np.zeros((2 * n, 2 * n)), np.zeros((n, 3)), None
+        for step in range(200):
+            Q = np.linalg.inv(one + G @ B) if step else one[None]
+            X = Q @ V0
+            total = lambda a, b: self.weight @ np.einsum("wij,wij->wi", X[:, a], np.conj(np.broadcast_to(Q, V0.shape)[:, b]), optimize=True).real
+            C = np.stack((total(i, i), total(n + i, n + i), total(i, n + i)), axis=1)
+            b = half[:, None] * sea.drag_damping(C)
+            if old is not None:
+                change = np.abs(b - old).max()
+                if change <= 1e-12 * np.abs(b).max():
+                    break
+                if step > 30:  # slow or no convergence: smaller steps
+                    b = 0.5 * (b + old)
+            old = b
+            B[i, i], B[n + i, n + i], B[i, n + i], B[n + i, i] = b[:, 0], b[:, 1], b[:, 2], b[:, 2]
+        else:
+            warnings.warn("the drag of the water did not converge")
+        self.velocity_covariance, self.drag_iterations = C, step
+        LB = np.tile(L, 2)[:, None] * B
+        A += s * (W @ LB @ W.T)
+        P += W @ LB @ U
 
     def _check(self):
         """Warn if the frequencies are too far apart for the resonances."""
@@ -221,26 +306,41 @@ class Response:
             c[:, i], d[:, i, :6] = r.speed_motion * g[:, None], r.speed_load * g[:, None]
         return self._outputs(c @ self.Phi_I[:6], d)
 
+    def water(self):
+        """The same for the velocity of the water relative to the elements in it, in each of `DIRECTIONS` in turn."""
+        n, turn = len(self.tower.wet), self.DIRECTIONS
+        to = np.kron(turn, np.eye(n))
+        return self._outputs(-1j * self.w[:, None, None] * (to @ self._W.T @ self.Phi_I), to @ self._U)
+
     # ---- derivatives ----
     def adjoint(self, h, y, v, seeds, bending):
         """Weights of the matrices for derivatives of sum of seeds (4, output) times spectral moments, for each output.
 
-        Yields (weights for gradframe, weights of the drag of the elements) for each output.
+        Yields for each output: weights for gradframe, or nothing if the seeds are 0; the other arguments of `TowerModel.reverse`; and weights
+        (wet element, 3) of the linearized drag of the water per length, xx, yy and xy.
         """
         T, w, name = self.tower, self.w, "case{}.".format(self.case)
         damp = 1 + 2j * self.damping
         q = 2 * self.weight[:, None] * (self.f[:, None] ** np.array(statistics.ORDERS) @ seeds)  # (w, output)
         x = np.einsum("wml,wol->wom", self.Y, v, optimize=True)  # modal response
         e, row = self._rows()
+        nd, wet, n = len(T.dry), T.wet, len(T.wet)
+        eta = T.turbine.site.soil_damping
+        by_tip = T.soil_nodes(derivative=True) if eta else None
+        if n:
+            U, L = self._U, T.length[wet]
+            wave = 1j * w[:, None] * self._inertia(T.D[wet], derivative=True) * L
         for o in range(h.shape[1]):
             if not np.any(seeds[:, o]):
-                yield {}, np.zeros(T.n)
+                yield {}, {}, np.zeros((n, 3))
                 continue
             qy = q[:, o, None] * y[:, o]
-            once, twice = qy.T @ x[:, o], (w[:, None] ** 2 * qy).T @ x[:, o]
+            once = qy.T @ x[:, o]
+            parts = lambda z, sign: np.concatenate((z.real, sign * z.imag))
+            twice = parts(w[:, None] ** 2 * qy, -1).T @ parts(x[:, o], 1)  # the real part
             sym, plain = -(damp * once).real, -once.real
             WK = self.Phi @ (0.5 * (sym + sym.T) + 0.5 * (plain - plain.T)) @ self.Phi.T
-            WM = self.Phi @ twice.real @ self.Phi.T
+            WM = self.Phi @ twice @ self.Phi.T
             weights = {name + "stiffness": WK, name + "mass_matrix": 0.5 * (WM + WM.T)}
             if bending:
                 at = 6 * e[o] + np.arange(12)
@@ -249,9 +349,50 @@ class Response:
                 We[e[o], row[o]] = self.Phi[at] @ (damp * qx[0]).real
                 Wm[e[o], row[o]] = -self.Phi[at] @ qx[1].real
                 weights[name + "element_stiffness"], weights[name + "element_mass_matrix"] = We, Wm
-            # drag of the tower: damping, and load of the wind
             left, right = y[:, o] @ self.Phi_I.T, x[:, o] @ self.Phi_I.T
-            node = -np.einsum("w,wi,wi->i", 1j * w * q[:, o], left, right).real
-            g = node @ (self._share_x + 0.5 * self._share_y)
-            g = g + np.einsum("w,wi,ie,we->e", q[:, o], left, self._share_x, v[:, o, 6:], optimize=True).real
-            yield weights, g * T.length
+            # drag of the tower: damping, and load of the wind
+            share_x, share_y = self._share[:, :, T.dry]
+            ql = q[:, o, None] * left
+            node = np.sum(ql * right * 1j * w[:, None], axis=0).real
+            g = np.zeros((T.n_cases, T.n))
+            g[self.case, T.dry] = -node @ (share_x + 0.5 * share_y) + np.sum((ql @ share_x) * v[:, o, 6:6 + nd], axis=0).real
+            other = dict(drag=g * T.length)
+            if eta:
+                other["by_tip"] = float(np.sum(ql * right * -1j * eta, axis=0).real @ self._soil @ by_tip)
+            gB = np.zeros((n, 3))
+            if n:
+                force, water = (ql @ self._W).reshape(-1, 2, n), (U @ v[:, o, :, None])[..., 0].reshape(-1, 2, n)
+                other["by_D"] = np.zeros(T.n)
+                other["by_D"][wet] = np.einsum("wje,we,wje->e", force, wave, water).real
+                relative = water - 1j * w[:, None, None] * (right @ self._W).reshape(-1, 2, n)
+                gB = L[:, None] * np.stack([np.sum(force[:, a] * relative[:, a], axis=0) for a in (0, 1)]
+                                           + [np.sum(force[:, 0] * relative[:, 1] + force[:, 1] * relative[:, 0], axis=0)], axis=1).real
+            yield weights, other, gB
+
+    def reverse(self, items, together=24):
+        """Derivatives with respect to the design, and to the linearized drag of the water: a row for each item of `adjoint`."""
+        design, water, items = [], [], iter(items)
+        while part := list(itertools.islice(items, together)):  # not all at once, because the weights take much memory
+            design.append(self.tower.reverse([x[:2] for x in part]))
+            water += [x[2].ravel() for x in part]
+        return np.concatenate(design), np.array(water)
+
+    def water_drag_derivatives(self):
+        """Derivatives (3 for each wet element, design) of the linearized drag of the water per length, with the design as in `TowerModel.reverse`."""
+        T, wet, n = self.tower, self.tower.wet, len(self.tower.wet)
+        h, y = self.water()
+        m, _, v = self.moments_of(h)
+        seeds = np.zeros((4, 3 * n))
+        seeds[0] = 1.0
+        by_design, by_drag = self.reverse(self.adjoint(h, y, v, seeds, False))
+        # variances in the three directions -> covariance matrix of each element
+        turn = lambda x: np.einsum("ab,ben->ean", self.COVARIANCE, np.array(x).reshape(3, n, -1)).reshape(3 * n, -1)
+        C_x, C_B = turn(by_design), turn(by_drag)
+        half = 0.5 * T.turbine.site.rho_water * T.Cd[wet]
+        b, J = sea.drag_damping(self.velocity_covariance, derivative=True)
+        B_C = np.zeros((3 * n, 3 * n))
+        for e in range(n):
+            B_C[3 * e:3 * e + 3, 3 * e:3 * e + 3] = half[e] * T.D[wet[e]] * J[e]
+        B_x = np.zeros_like(C_x)
+        B_x[:, : len(T.outer)] = (half[:, None] * b).ravel()[:, None] * np.repeat(T.P[wet], 3, axis=0)
+        return np.linalg.solve(np.eye(3 * n) - B_C @ C_B, B_x + B_C @ C_x)

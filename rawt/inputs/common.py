@@ -135,6 +135,8 @@ def merge(turbine, options):
                 if isinstance(old, np.ndarray):
                     v2 = array(v)
                     v = (v2[:, None] if v2.ndim == 1 and old.ndim == 2 and len(v2) == len(old) and len(v2) != 2 else v2) * np.ones(old.shape)
+                elif isinstance(old, bool) and not isinstance(v, bool):
+                    raise ValueError("{}: {} must be true or false".format(part, k))
                 setattr(m, k, v)
     return turbine
 
@@ -146,7 +148,7 @@ def read_site(values, depth=None):
     unknown = set(values) - {f.name for f in fields(Site)}
     if unknown:
         raise ValueError("unknown entries of the site: {}".format(", ".join(sorted(unknown))))
-    site = Site(**{k: None if v is None else array(v) if k == "foundation" else number(v) for k, v in values.items()})
+    site = Site(**{k: None if v is None else array(v) if k == "foundation" else v if k == "soil_profile" else number(v) for k, v in values.items()})
     if site.depth is None:
         site.depth = depth
     return site

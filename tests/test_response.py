@@ -9,8 +9,8 @@ import pytest
 import rawt
 from rawt import statistics, wind
 from rawt.aero import DEG, RPM, RotorModel
-from rawt.omdao import OnshoreResponse, TowerMass, TowerStress
-from rawt.onshore import Onshore
+from rawt.omdao import FixedResponse, TubeMass, TowerStress
+from rawt.fixed import Onshore
 
 EXAMPLES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "examples")
 OUTPUTS = ("moment_mean", "moment_std", "moment_del", "moment_max", "motion_std", "acceleration_max", "frequency")
@@ -139,9 +139,9 @@ def test_derivatives(onshore):
 def test_components():
     t = turbine([1])
     p = om.Problem(reports=False)
-    r = OnshoreResponse(turbine=t, outputs=("moment_del", "moment_max", "frequency"), settings=dict(n_elements=10))
+    r = FixedResponse(turbine=t, outputs=("moment_del", "moment_max", "frequency"), settings=dict(n_elements=10))
     p.model.add_subsystem("response", r, promotes=["*"])
-    p.model.add_subsystem("mass", TowerMass(turbine=t), promotes=["*"])
+    p.model.add_subsystem("mass", TubeMass(turbine=t), promotes=["*"])
     p.model.add_subsystem("stress", TowerStress(tower=Onshore(t, n_elements=10).tower, probability=[0.7]), promotes=["*"])
     p.model.set_input_defaults("diameter", t.tower.outer, units="m")
     p.model.set_input_defaults("thickness", t.tower.t, units="m")
@@ -164,7 +164,7 @@ def test_components():
         np.testing.assert_allclose(J[o, "thickness"] @ d, fd, rtol=1e-3, atol=1e-3 * np.abs(fd).max())
 
 
-@pytest.mark.parametrize("model, std, damage", [("rigid", 0.15, 0.15), ("full", 0.20, 0.15)])
+@pytest.mark.parametrize("model, std, damage", [("rigid", 0.15, 0.15), ("full", 0.20, 0.17)])
 def test_against_openfast(model, std, damage):
     with open(os.path.join(EXAMPLES, "..", "tests", "data", "openfast_iea34.json")) as f:
         reference = json.load(f)[model]

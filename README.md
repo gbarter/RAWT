@@ -3,13 +3,14 @@
 Frequency domain analysis of onshore, monopile and floating wind turbines with exact derivatives, built on OpenMDAO,
 [gradframe](https://github.com/gbarter/gradframe) and CCBlade 2.
 
-**In development.** Turbines on land work: response of the tower to turbulent wind, with fatigue and extreme loads. Monopiles and
-floating turbines can be read but not analysed yet; see `PLAN.md`.
+**In development.** Turbines on land and on monopiles work: response to turbulent wind and waves, with fatigue and extreme loads. Floating
+turbines can be read but not analysed yet; see `PLAN.md`.
 
 ## Turbines on land
 
 ```python
-from rawt.onshore import Onshore
+import rawt
+from rawt.fixed import Onshore
 
 a = Onshore(rawt.read("examples/IEA-3.4-130-RWT.yaml", "examples/onshore.yaml"))
 r = a.run()                               # 0.3 s for each load case
@@ -24,6 +25,23 @@ Not included: flexible blades, dynamic inflow, wind from the side, lateral and v
 
 `rawt.omdao` has OpenMDAO components, and `examples/optimize_tower.py` uses them to find the lightest tower with limits on fatigue, stress and
 frequency, in under a minute.
+
+## Turbines on monopiles
+
+```python
+from rawt.fixed import Monopile
+
+a = Monopile(rawt.read("examples/IEA-15-240-RWT.yaml", "examples/monopile.yaml"))
+r = a.run()                               # moments at a.heights, from the tip of the pile to the top of the tower
+J = a.derivatives(["moment_del"])         # also with respect to pile_diameter and pile_thickness
+```
+
+In addition to the above: any number of long-crested seas with their own directions (JONSWAP or Pierson-Moskowitz), loads from Morison's equation with
+the diffraction correction of MacCamy and Fuchs, drag linearized with the motion caused by all waves and the wind together, added mass, sea water inside the pile,
+and soil as springs along the pile, with damping. The derivatives include the change of the linearized drag.
+Not included: currents, breaking and nonlinear waves, loads above the still water line, damping by radiated waves, scour and marine growth.
+
+`examples/optimize_monopile.py` finds the lightest tower and pile together.
 
 ## Input
 
@@ -45,10 +63,14 @@ frequencies: {min: 0.002, max: 0.5}          # Hz
 rna: {mass: 1.7e5, cg: [-1.6, 0.0, 1.2], inertia: [2.9e7, 1.8e7, 1.8e7, 0, 0, 0]}
 rotor: {inertia: 2.87e7, generator_inertia: 9.9e6, efficiency: 0.94}     # both inertias about the rotor's shaft
 control: {constant_power: false, speed_filter: 0.21}                     # rad/s
+monopile: {Cd: 1.0, Ca: 1.0, diffraction: true, flooded: true}
 cases:
-  - {wind_speed: 10.0, turbulence: B}
+  - {wind_speed: 10.0, turbulence: B, waves: {height: 1.5, period: 7.5, heading: 30.0}}     # a list for several seas
   - {wind_speed: 40.0, status: parked, turbulence: 0.11}
 ```
+
+The site of a monopile also takes `depth`, `soil_shear_modulus` (Pa; without it the pile is clamped at the sea floor), `soil_poisson`, `soil_profile`
+(uniform, parabolic or linear), `soil_factor` and `soil_damping`; see `rawt.turbine.Site`.
 
 RAWT analyses single turbines. Files with several turbines or rotors are refused.
 

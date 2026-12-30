@@ -1,7 +1,17 @@
-# Site and load cases for the IEA 15 MW turbine on its monopile
+# Values that windIO has no place for, for the IEA 15 MW turbine on its monopile
 site: {depth: 30.0, shear: 0.12, soil_shear_modulus: 140.0e+6, soil_poisson: 0.4}
-frequencies: {min: 0.002, max: 0.5}  # Hz
+# nacelle, hub and blades, put together from the turbine's OpenFAST model
+rna:
+  mass: 947785
+  cg: [-7.4614, 0.0, 4.6141]  # from the top of the tower
+  inertia: [3.4902e+08, 1.9264e+08, 2.0949e+08, 0.0, -1.4657e+07, 0.0]  # about the center of mass: xx, yy, zz, xy, xz, yz
+rotor:
+  inertia: 3.4989e+08  # of blades and hub about the shaft
+  generator_inertia: 1.8368e+06
+  efficiency: 0.95756
+monopile: {Cd: 1.0, Ca: 1.0, diffraction: true, flooded: true}
 cases:
-  - {wind_speed: 10.0, turbulence: B, waves: {height: 1.5, period: 7.5}}
+  - {wind_speed: 8.0, turbulence: B, waves: {height: 1.3, period: 7.5}}
+  - {wind_speed: 14.0, turbulence: B, waves: {height: 2.3, period: 8.1}}
+  - {wind_speed: 20.0, turbulence: B, waves: [{height: 3.6, period: 9.3, heading: 20.0}, {height: 1.0, period: 13.0, heading: -60.0}]}
   - {wind_speed: 47.5, turbulence: 0.11, status: parked, waves: {height: 9.0, period: 13.5, heading: 30.0}}
-monopile: {Cd: 0.8, Ca: 1.0}
