@@ -4,7 +4,7 @@ Frequency domain analysis of onshore, monopile and floating wind turbines with e
 [gradframe](https://github.com/gbarter/gradframe) and CCBlade 2.
 
 **In development.** Turbines on land and on monopiles work: response to turbulent wind and waves, with fatigue and extreme loads. Floating
-turbines can be read but not analysed yet; see `PLAN.md`.
+turbines work too, but still without derivatives; see `PLAN.md`.
 
 ## Turbines on land
 
@@ -43,6 +43,23 @@ The damping ratio of the structure is one number, or a list of (Hz, ratio), such
 Not included: currents, breaking and nonlinear waves, loads above the still water line, damping by radiated waves, scour and marine growth.
 
 `examples/optimize_monopile.py` finds the lightest tower and pile together.
+
+## Floating turbines
+
+```python
+from rawt.floating import Floating
+
+a = Floating(rawt.read("examples/VolturnUS-S.yaml"))      # an input file of RAFT, or a windIO file with options
+r = a.run()                                               # about 1 s for each load case
+r["platform_mean"], r["platform_std"], r["tension_mean"]  # at the origin: surge, sway, heave (m), roll, pitch, yaw (rad)
+r["moment_del"][0, 0]                                     # at the foot of the tower
+```
+
+A rigid platform carries the flexible tower. Included: the mean position on elastic catenary moorings with large offsets, hydrostatics, strip theory with the pressure on the
+ends of the members, and for circular members the correction of MacCamy and Fuchs; drag linearized with the motion caused by all waves and wind; and the feedback of the nacelle
+motion to the pitch angle. Ballast without a density is sea water that keeps the platform at its draft.
+Not included yet: derivatives, the panel method, second order wave loads, dynamics of the mooring lines, lines with several segments, flexible platforms and currents.
+Loads in waves are those of the platform at the draft of the input, so check that the mean heave is small.
 
 ## Input
 

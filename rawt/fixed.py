@@ -53,6 +53,10 @@ class Fixed:
         self.tower = TowerModel(turbine, [h.mean for h in self.hub_loads], [c.wind_speed for c in turbine.cases], n_elements)
         self._spectra = {}
         self._result = None
+        self._attach()
+
+    def _attach(self):
+        """For what comes on top of tower and pile in classes that build on this one."""
 
     @property
     def heights(self):
@@ -69,8 +73,11 @@ class Fixed:
 
         turns = op.Omega / 60 * self.turbine.rotor.n_blades * np.arange(1, len(h.harmonics) + 1)
         lines = h.harmonics if self.periodic else np.zeros_like(h.harmonics)
-        return Response(self.tower, q, lambda w: RotorDynamics(self.turbine, h, self.tower.hub, w), self.f, spectrum if self.sigma[q] > 0 else None,
-                        (lines, turns), self.sigma[q], self.damping, self.turbine.cases[q].waves if len(self.tower.wet) else ())
+        return self._response(q, self.tower, q, lambda w: RotorDynamics(self.turbine, h, self.tower.hub, w), self.f, spectrum if self.sigma[q] > 0 else None,
+                        (lines, turns), self.sigma[q], self.damping, self.turbine.cases[q].waves if self.turbine.site.depth else ())
+
+    def _response(self, q, *arguments):
+        return Response(*arguments)
 
     @property
     def design(self):

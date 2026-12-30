@@ -95,3 +95,29 @@ What the comparison showed:
 - **RAWT is on the low side fore-aft:** the standard deviation and fatigue are 7 to 19% too low at 14 and 20 m/s, more so at the foot of the tower and
   for the full model. A design needs a margin for this.
 - **Flexible blades** increase the side-side accelerations at the top of the tower by 35 to 53%, which RAWT does not reproduce.
+
+## Floating platforms: OC3 spar and VolturnUS-S
+
+Reference: RAFT with strip theory and strips of 1 m. Its tower is rigid, so RAWT's was made 20 times stiffer. Waves only: JONSWAP with peak factor 1, Hs 6 m, Tp 10 s. The density
+of the solid ballast was changed by 0.4% (OC3) and 3% (VolturnUS-S) so that the platforms float at the draft of the input. `tests/test_floating.py` checks these numbers.
+
+| Platform | Result | RAFT | RAWT |
+|---|---|---|---|
+| OC3 spar | surge (m), std. deviation | 0.6900 | 0.6886 |
+| | heave (m) | 0.1294 | 0.1294 |
+| | pitch (deg) | 0.3654 | 0.3644 |
+| | frequencies (Hz): surge, heave, pitch, yaw | 0.0080, 0.0325, 0.0336, 0.1537 | 0.0080, 0.0325, 0.0336, 0.1537 |
+| VolturnUS-S | surge (m), std. deviation | 0.4741 | 0.4716 |
+| | heave (m) | 0.3900 | 0.3916 |
+| | pitch (deg) | 0.1801 | 0.1756 |
+| | frequencies (Hz): surge, yaw, pitch, heave | 0.0072, 0.0112, 0.0395, 0.0606 | 0.0072, 0.0112, 0.0395, 0.0606 |
+
+Mooring forces and tensions at rest agree with MoorPy to six digits.
+
+What the comparison showed:
+
+- **Draft.** RAFT computes the loads of the waves at the mean position, RAWT (like OpenFAST by default) at that of the input. Without the change of ballast the OC3 spar
+  rests 0.67 m deeper, and its motions in RAFT are 2 to 3% smaller. RAWT warns if the mean heave is more than 0.5 m.
+- **Ends of pontoons.** RAWT leaves out the added mass and drag of faces that touch another member. In RAFT the added masses of both ends of a rectangular member cancel
+  each other because of a missing absolute value, and their drag counts. This is the likely reason for the difference in pitch of the VolturnUS-S.
+- **Not compared yet:** wind, and any case with OpenFAST.

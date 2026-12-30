@@ -9,7 +9,7 @@ import itertools
 import warnings
 
 import numpy as np
-from scipy.linalg import eigh
+from scipy.linalg import LinAlgError, eigh
 
 from . import sea, statistics, wind
 from .aero import cross_matrix
@@ -60,6 +60,7 @@ class RotorDynamics:
         self.speed_load = np.zeros((len(w), 6), complex)
         self.pitch = np.zeros(len(w), complex)  # per speed
         self.torque = np.zeros(len(w), complex)
+        self.pitch_motion = np.zeros((len(w), 6), complex)  # pitch per motion of the top, apart from that by the speed
         if not (turns and free_speed):
             return
         c = Controller(turbine.control, r, op.Omega * np.pi / 30, np.radians(op.pitch), hub_loads.torque, op.full_load)
@@ -71,9 +72,11 @@ class RotorDynamics:
         by_speed = inertia - (hub_loads.speed + self.pitch[:, None] * hub_loads.pitch) @ hub.T  # resisting force at the top
         # the generator turns within the nacelle: its inertia resists changes of speed, but not motions of the tower
         own = 1j * w * (J + r.generator_inertia) - q @ hub_loads.speed - self.pitch * (q @ hub_loads.pitch) + self.torque
-        motion = -(w**2 * J)[:, None] * np.concatenate((np.zeros(3), axis)) - 1j * w[:, None] * (q @ hub_loads.velocity @ hub.T)
+        if op.full_load and turbine.control is not None and turbine.control.float_kp:
+            self.pitch_motion[:, 4] = -1j * w * turbine.control.float_kp  # ROSCO: from the rate of rotation of the nacelle
+        motion = -(w**2 * J)[:, None] * np.concatenate((np.zeros(3), axis)) - 1j * w[:, None] * (q @ hub_loads.velocity @ hub.T) - (q @ hub_loads.pitch) * self.pitch_motion
         self.speed_motion, self.speed_load = -motion / own[:, None], q / own[:, None]
-        self.impedance = self.impedance + by_speed[:, :, None] * self.speed_motion[:, None, :]
+        self.impedance = self.impedance + by_speed[:, :, None] * self.speed_motion[:, None, :] - (hub @ hub_loads.pitch)[:, None] * self.pitch_motion[:, None, :]
         self.transfer = self.transfer - by_speed[:, :, None] * self.speed_load[:, None, :]
 
 
@@ -157,11 +160,15 @@ class Response:
         self._KM = a
         free, N = T.free, 6 * (T.n + 1)
         K, M = a.stiffness[np.ix_(free, free)], a.mass_matrix[np.ix_(free, free)]
-        lam, Phi = eigh(0.5 * (K + K.T), 0.5 * (M + M.T))
+        # with the stiffness as the norm the slowest modes are accurate, which matters for floating turbines: they are 1e6 times slower than the fastest
+        try:
+            slow, Phi = eigh(0.5 * (M + M.T), 0.5 * (K + K.T))
+        except LinAlgError:
+            raise RuntimeError("the tower is not stable under its mean loads") from None
+        slow = np.maximum(slow[::-1], 1e-14 * slow[-1])
+        lam, Phi = 1 / slow, Phi[:, ::-1] / np.sqrt(slow)
         self.Phi = np.zeros((N, len(free)))
         self.Phi[free] = Phi
-        if lam[0] <= 0:
-            raise RuntimeError("the tower is not stable under its mean loads")
         self.frequencies = np.sqrt(lam) / (2 * np.pi)
         self.D = 1 / (lam * self.complex[:, None] - w[:, None] ** 2)
         skew = 0.5 * (a.stiffness - a.stiffness.T)
@@ -175,7 +182,7 @@ class Response:
         used[-1] = False
         used[0] &= 0 in free
         nodes = np.flatnonzero(used)
-        self.I = np.concatenate((top, 6 * nodes, 6 * nodes + 1))
+        self.I = np.concatenate((top, 6 * nodes, 6 * nodes + 1, T.more_interface))
         rest = skew.copy()
         rest[np.ix_(self.I, self.I)] = 0
         if np.abs(rest).max() > 1e-9 * np.abs(a.stiffness).max():
@@ -204,8 +211,7 @@ class Response:
         self.Phi_I = self.Phi[self.I]
         m = self.Phi.shape[1]
         R = (self.D @ (self.Phi_I[:, None, :] * self.Phi_I[None, :, :]).reshape(-1, m).T).reshape(nw, nI, nI)
-        if len(T.wet):
-            self._water_loads(A, P, R)
+        self._water_loads(A, P, R)
         self.A, self.P = A, P
         self.N = np.linalg.inv(np.eye(nI) + A @ R)
         self.Y = self.D[:, :, None] * (self.Phi_I.T @ (self.N @ P))  # modal response to unit loads: (w, mode, load)
@@ -223,6 +229,8 @@ class Response:
 
     def _water_loads(self, A, P, R):
         """Add the loads of the waves to P, and the linearized drag of the water to A and P."""
+        if not len(self.tower.wet):
+            return
         T, w, wet, water = self.tower, self.w, self.tower.wet, self.sea
         n, nw, at = len(wet), len(w), slice(6 + len(T.dry), None)
         L, D = T.length[wet], T.D[wet]
@@ -266,7 +274,7 @@ class Response:
         """Warn if the frequencies are too far apart for the resonances."""
         f, n = self.f, np.argmax(np.diff(self.f) <= 0) + 1 if np.any(np.diff(self.f) <= 0) else len(self.f)
         for x in self.frequencies:
-            if f[0] < x < f[n - 1] and np.interp(x, f[: n - 1], np.diff(f[:n])) > 2 * self.ratio(x) * x * 1.01:
+            if f[0] < x < f[n - 1] and self.ratio(x) > 0 and np.interp(x, f[: n - 1], np.diff(f[:n])) > 2 * self.ratio(x) * x * 1.01:
                 warnings.warn("the frequencies are too far apart for the resonance at {:.3f} Hz".format(x))
                 return
 
@@ -308,6 +316,7 @@ class Response:
         c[:, [2, 3], [0, 1]] = -self.w[:, None] ** 2
         for i, g in ((4, np.ones(nw)), (5, r.pitch), (6, r.torque)):
             c[:, i], d[:, i, :6] = r.speed_motion * g[:, None], r.speed_load * g[:, None]
+        c[:, 5] += r.pitch_motion
         return self._outputs(c @ self.Phi_I[:6], d)
 
     def water(self):

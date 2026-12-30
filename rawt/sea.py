@@ -57,6 +57,27 @@ def element_velocity(w, k, lower, upper, depth):
     return sum(0.5 * b * velocity(w, k, 0.5 * (lower + upper) + 0.5 * a * (upper - lower), depth) for a, b in zip(x, c))
 
 
+def kinematics(w, k, r, heading, depth, rho=1025.0, gravity=9.80665, derivative=False):
+    """Velocity of the water, and pressure, at positions r (n, 3) for a wave of 1 m amplitude: (w, n, 4).
+
+    heading (rad) is the direction of travel.  The phase is that at the origin.  With `derivative`, also the derivatives with respect to r: (w, n, 4, 3).
+    """
+    e = np.array([np.cos(heading), np.sin(heading)])
+    K, z = k[:, None], r[None, :, 2]
+    phase = np.exp(-1j * K * (r[:, :2] @ e)[None, :])
+    up, down = np.exp(K * z), np.exp(-K * (z + 2 * depth))
+    one = w[:, None] / -np.expm1(-2 * K * depth)
+    p0 = rho * gravity / (1 + np.exp(-2 * K * depth))
+    c, s = one * (up + down) * phase, 1j * one * (up - down) * phase
+    p = p0 * (up + down) * phase
+    y = np.stack((c * e[0], c * e[1], s, p), axis=2)
+    if not derivative:
+        return y
+    across = -1j * K[:, :, None] * y
+    dz = np.stack((K * one * (up - down) * phase * e[0], K * one * (up - down) * phase * e[1], 1j * K * one * (up + down) * phase, K * p0 * (up - down) * phase), axis=2)
+    return y, np.stack((across * e[0], across * e[1], dz), axis=3)
+
+
 def diffraction(x, derivative=False):
     """MacCamy and Fuchs: inertia coefficient of an upright cylinder for x = wave number times radius.  Complex, 2 for long waves.
 

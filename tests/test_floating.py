@@ -1,0 +1,219 @@
+"""Rigid platforms, moorings, and the response of floating turbines."""
+import os
+
+import numpy as np
+import pytest
+
+import rawt
+from rawt import sea
+from rawt.floating import Floating
+from rawt.mooring import MooringLines, catenary, profile, rotation
+from rawt.platform import Platform, PlatformMember, Strips
+from rawt.turbine import Case, Member, Site, Waves
+
+EXAMPLES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "examples")
+
+
+def turbine(name, **ballast):
+    t = rawt.read(os.path.join(EXAMPLES, name + ".yaml"), dict(site=dict(gravity=9.81, depth=320.0 if "OC3" in name else 200.0)))
+    for m in t.part("platform"):
+        for k, rho in ballast.items():
+            if m.name.startswith(k):
+                m.ballast = [(a, b, rho) for a, b, _ in m.ballast]
+    return t
+
+
+def member(ends, outer, t=0.05, **more):
+    n = len(outer)
+    one = np.ones(n)
+    return Member("test", "platform", np.array(ends, float), np.linspace(0, 1, n), np.array(outer, float), t * one, 2e11 * one, 8e10 * one, 7850 * one,
+                  0.8 * np.ones((n, 2)), np.ones((n, 2)), Cd_axial=0.1 * one, Ca_axial=0 * one, Cd_end=0.6 * one, Ca_end=0.6 * one, **more)
+
+
+SITE = Site(depth=200.0)
+
+
+# platform
+
+
+@pytest.mark.parametrize("name, mass, cg, volume, cb, added", [
+    # from RAFT, with strips of 5 m
+    ("OC3spar", 7489867.0, -89.9129, 8029.2092, -62.0657, (8.2288e6, 2.2324e5, 4.0947e10)),
+    ("VolturnUS-S", 17113542.7, -15.197, 19565.1541, -13.532, (1.4606e7, 1.2001e7, 8.1578e9)),
+])
+def test_platforms_against_raft(name, mass, cg, volume, cb, added):
+    p = Platform(turbine(name))
+    np.testing.assert_allclose([p.mass, p.cg[2], p.volume[0], p.volume[3] / p.volume[0]], [mass, cg, volume, cb], rtol=5e-5)
+    np.testing.assert_allclose(np.diag(p.added_mass)[[0, 2, 4]], added, rtol=4e-3)
+
+
+@pytest.mark.parametrize("outer", [[8.0, 8.0], [[5.0, 9.0], [5.0, 9.0]]])
+def test_buoyancy_of_an_inclined_member(outer):
+    """Stiffness against the change of force and moment of the buoyancy in a moved position, with a slanted cut by the surface."""
+    ends = np.array([[20.0, -7.0, -30.0], [31.0, 4.0, 12.0]])
+
+    def load(X):
+        R = rotation(X[3:])
+        m = PlatformMember(member(ends, outer), SITE)
+        m.side = R @ m.side  # the section turns with the member
+        x = m.x.copy()
+        x[:6] = ((R @ ends.T).T + X[:3]).ravel()
+        V, _ = m.buoyancy(x)
+        r = V[1:] / V[0] - X[:3]
+        F = np.array([0, 0, SITE.rho_water * SITE.gravity * V[0]])
+        return np.concatenate((F, np.cross(r, F)))
+
+    t = turbine("OC3spar")
+    t.site = SITE
+    t.members = [member(ends, outer)]
+    p = Platform(t)
+    h, K = 1e-5, np.zeros((6, 6))
+    for j in range(6):
+        e = h * np.eye(6)[j]
+        K[:, j] = -(load(e) - load(-e)) / (2 * h)
+    np.testing.assert_allclose(p.buoyancy_stiffness(), K, atol=1e-6 * np.abs(K).max())
+
+
+def test_mass_of_a_cylinder():
+    m = PlatformMember(member([[0, 0, -30], [0, 0, 10]], [6.0, 6.0], ballast=[(0.0, 0.25, 2000.0)], caps=[(0.0, 0.1, 0.0)]), SITE)
+    J = m.mass_moments(m.x)
+    A, a = np.pi / 4 * (36 - 5.9**2), np.pi / 4 * 5.9**2
+    masses = np.array([7850 * A * 40, 2000 * a * 10, 7850 * a * 0.1])
+    np.testing.assert_allclose(J[3, 3], masses.sum(), rtol=1e-12)
+    np.testing.assert_allclose(J[2, 3], masses @ [-10.0, -25.0, -29.95], rtol=1e-12)
+
+
+@pytest.mark.parametrize("name", ["OC3spar", "VolturnUS-S"])
+def test_derivatives_of_platforms(name):
+    t = turbine(name)
+    for m in t.members:
+        m.ballast = [(a, a + 0.9 * (b - a), d) for a, b, d in m.ballast]
+    p = Platform(t)
+    rng = np.random.default_rng(0)
+    w = {k: rng.normal(size=getattr(p, k).shape) for k in ("moments", "volume", "plane", "added_mass")}
+    w["strips"] = {k: rng.normal(size=(len(p.strips),) + s) for k, s in Strips.fields.items()}
+
+    def total():
+        return sum(np.sum(w[k] * getattr(p, k)) for k in w if k != "strips") + sum(np.sum(x * getattr(p.strips, k)) for k, x in w["strips"].items())
+
+    x, g = p.x.copy(), p.reverse(**w)
+    d = rng.normal(size=x.shape) * np.abs(x)
+    values = []
+    for s in (-1, 1):
+        p.set(x + s * 1e-6 * d)
+        values.append(total())
+    np.testing.assert_allclose(g @ d, (values[1] - values[0]) / 2e-6, rtol=1e-5)
+
+
+def test_wave_kinematics():
+    w = np.array([0.3, 0.8])
+    k = sea.wave_number(w, 40.0)
+    r = np.array([[3.0, -8.0, -5.0], [40.0, 10.0, -39.0]])
+    y, d = sea.kinematics(w, k, r, 0.5, 40.0, derivative=True)
+    np.testing.assert_allclose(np.hypot(abs(y[..., 0]), abs(y[..., 1])), sea.velocity(w, k, r[:, 2], 40.0), rtol=1e-12)
+    # no divergence, and momentum: rho du/dt = -grad p
+    np.testing.assert_allclose(d[:, :, 0, 0] + d[:, :, 1, 1] + d[:, :, 2, 2], 0, atol=1e-12)
+    np.testing.assert_allclose(1025.0 * 1j * w[:, None, None] * y[..., :3], -d[:, :, 3], rtol=1e-9)
+    for j in range(3):
+        e = 1e-5 * np.eye(3)[j]
+        fd = (sea.kinematics(w, k, r + e, 0.5, 40.0) - sea.kinematics(w, k, r - e, 0.5, 40.0)) / 2e-5
+        np.testing.assert_allclose(d[..., j], fd, atol=1e-6 * np.abs(d).max())
+
+
+# moorings
+
+
+@pytest.mark.parametrize("span, L", [(780.0, 850.0), (840.0, 850.0), (300.0, 400.0)])
+def test_catenary(span, L):
+    f = catenary(span, 186.0, L, 5000.0, 3e9)
+    y, J = profile(*f, L, 5000.0, 3e9)
+    np.testing.assert_allclose(y, [span, 186.0], rtol=1e-10)
+    x = np.array([*f, L, 5000.0, 3e9])
+    J = J * x  # relative changes
+    fd = np.array([(profile(*(x + e))[0] - profile(*(x - e))[0]) / 2e-5 for e in np.diag(1e-5 * x)]).T
+    np.testing.assert_allclose(J, fd, atol=1e-5 * np.abs(J).max())
+
+
+# from MoorPy at rest: vertical force, and tension of the first line
+@pytest.mark.parametrize("name, vertical, tension", [("OC3spar", -1.60772e6, 911382.83594), ("VolturnUS-S", -6.04364e6, 2409009.65219)])
+def test_moorings(name, vertical, tension):
+    m = MooringLines(turbine(name))
+    still = np.zeros(6)
+    np.testing.assert_allclose([m.force(still)[2], m.tensions(still)[0]], [vertical, tension], rtol=3e-6)
+    X = np.array([18.0, 4.0, -0.5, 0.0, 0.0, 0.0])
+    K = m.stiffness(X)
+    fd = np.array([-(m.force(X + e) - m.force(X - e)) / 2e-5 for e in 1e-5 * np.eye(6)]).T
+    np.testing.assert_allclose(K, fd, atol=1e-6 * np.abs(K).max())
+    d = np.random.default_rng(0).normal(size=m.x.shape) * np.maximum(np.abs(m.x), 1) * 1e-6
+    for f in (m.force, m.stiffness):
+        fd = 0.5 * (f(X, m.x + d) - f(X, m.x - d))
+        np.testing.assert_allclose(f(X + 0j, m.x + 1e-30j * d).imag / 1e-30, fd, atol=1e-5 * np.abs(fd).max())
+
+
+# response
+
+
+@pytest.mark.parametrize("name, ballast, frequencies, std", [
+    # from RAFT with strips of 1 m: surge (m), heave (m) and pitch (deg) in waves with Hs 6 m, Tp 10 s.  This ballast keeps the platform at its draft
+    ("OC3spar", dict(center_spar=1793.4), [0.008, 0.008, 0.0325, 0.0336, 0.0336, 0.1537], (0.6900, 0.1294, 0.3654)),
+    ("VolturnUS-S", dict(outer_column=5165.3), [0.0072, 0.0072, 0.0112, 0.0395, 0.0395, 0.0606], (0.4741, 0.3900, 0.1801)),
+])
+def test_waves_against_raft(name, ballast, frequencies, std):
+    t = turbine(name, **ballast)
+    t.tower.E, t.tower.G = 20 * t.tower.E, 20 * t.tower.G  # RAFT takes the tower as rigid
+    t.cases = [Case(0.01, status="parked", waves=[Waves(6.0, 10.0, gamma=1.0)])]
+    a = Floating(t, damping=0.0, n_elements=5, n_azimuth=6)
+    r = a.run()
+    assert abs(r["platform_mean"][0, 2]) < 0.02
+    np.testing.assert_allclose(a.responses[0].frequencies[:6], frequencies, rtol=0.012)
+    s = r["platform_std"][0]
+    np.testing.assert_allclose([s[0], s[2], np.degrees(s[4])], std, rtol=0.03)
+    np.testing.assert_allclose(s[[1, 3, 5]], 0, atol=1e-6)
+
+
+def test_mean_position():
+    """The loads balance in the displaced position."""
+    t = turbine("VolturnUS-S")
+    t.cases = [Case(11.0)]
+    a = Floating(t, n_elements=5, n_azimuth=6)
+    X, h, T = a.mean[0], a.hub_loads[0], a.tower
+    assert X[0] > 5
+    F = a.lines.force(X)
+    drag = np.sum(0.5 * T.drag()[0] * T.U[0] * T.length)
+    np.testing.assert_allclose(F[:2], -h.mean[:2] - [drag, 0], atol=2e-3 * h.mean[0])
+    weight = T.model.mass * t.site.gravity
+    up = t.site.rho_water * t.site.gravity * (a.platform.volume[0] - a.platform.plane[0] * X[2])
+    np.testing.assert_allclose(weight - h.mean[2], up + F[2], rtol=2e-3)
+
+
+def test_windio_with_variable_ballast():
+    """Sea water keeps the platform at its draft, and the chain gets its mass from its diameter."""
+    t = rawt.read(os.path.join(EXAMPLES, "IEA-15-240-RWT_VolturnUS-S.yaml"), dict(site=dict(depth=200.0), rna=dict(mass=991000.0, cg=[0.0, 0.0, 4.0]),
+                  rotor=dict(inertia=3.1e8), cases=[dict(wind_speed=0.01, status="parked")]))
+    np.testing.assert_allclose([t.mooring.line_types["main"][k] for k in ("mass_density", "stiffness")], [685.0, 3.27e9], rtol=0.11)
+    with pytest.warns(UserWarning, match="count twice"):
+        a = Floating(t, n_elements=5, n_azimuth=6)
+    assert 0 < a.fill < 1
+    assert abs(a.mean[0][2]) < 1e-3
+
+
+def test_direction_of_waves_does_not_matter_for_a_spar():
+    t = turbine("OC3spar")
+    t.mooring = None
+    t.platform_stiffness = np.diag([4e4, 4e4, 0, 0, 0, 1e8])
+    parked = dict(status="parked")
+    half = dict(height=6.0 * np.sqrt(0.5), period=10.0, gamma=1.0)
+    t.cases = [Case(0.01, waves=[Waves(6.0, 10.0, gamma=1.0)], **parked), Case(0.01, waves=[Waves(6.0, 10.0, gamma=1.0, heading=90.0)], **parked),
+               Case(0.01, waves=[Waves(**half), Waves(**half)], **parked)]
+    s = Floating(t, n_elements=5, n_azimuth=6).run()["platform_std"]
+    np.testing.assert_allclose(s[0, [0, 2, 4]], s[1, [1, 2, 3]], rtol=0.01)  # the mass of the nacelle is not at the axis
+    np.testing.assert_allclose(s[0], s[2], rtol=1e-6, atol=1e-9)
+
+
+def test_refused_input():
+    with pytest.raises(ValueError, match="slack"):
+        catenary(300.0, 186.0, 500.0, 5000.0, 3e9)
+    t = turbine("OC3spar")
+    t.mooring.points[0]["type"] = "free"
+    with pytest.raises(ValueError, match="anchor to the platform"):
+        MooringLines(t)

@@ -51,8 +51,13 @@ def _members(m, part, potential):
     for i, h in enumerate(headings if several else [headings]):
         ends = np.array([_turn(array(m[e]), number(h)) for e in ("rA", "rB")])
         upright = np.allclose(ends[0, :2], ends[1, :2])
+        if not round_ and not upright:
+            # RAFT takes the first size as the width that faces vertical flow, which is the second one here
+            sizes, inside = outer[:, ::-1], [(w, t, np.ravel(x)[::-1]) for w, t, x in caps]
+        else:
+            sizes, inside = outer, caps
         out.append(Member(
-            name="{}{}".format(m["name"], i + 1 if several else ""), part=part, ends=ends, s=s.copy(), outer=outer.copy(), t=array(m.get("t", 0.0), n),
+            name="{}{}".format(m["name"], i + 1 if several else ""), part=part, ends=ends, s=s.copy(), outer=sizes.copy(), t=array(m.get("t", 0.0), n),
             E=array(m.get("E", 2.1e11), n), G=array(m.get("G", 8.08e10), n), rho=array(m.get("rho_shell", 8500.0), n),
             Cd=_pair(m, "Cd", n, 0.6), Ca=_pair(m, "Ca", n, 0.97),
             Cd_axial=array(m.get("Cd_q", 0.0), n), Ca_axial=array(m.get("Ca_q", 0.0), n),
@@ -60,7 +65,7 @@ def _members(m, part, potential):
             # the turn of upright members follows their heading
             gamma=0.0 if round_ else number(m.get("gamma", 0.0)) + (number(h) if upright else 0.0),
             rigid=str(m.get("type", "rigid")) != "beam", panels=potential == 2 or (potential == 0 and bool(m.get("potMod", False))),
-            diffraction=bool(m.get("MCF", False)) and round_, ballast=list(ballast), caps=list(caps)))
+            diffraction=bool(m.get("MCF", False)) and round_, ballast=list(ballast), caps=list(inside)))
     return out
 
 

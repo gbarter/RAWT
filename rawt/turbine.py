@@ -87,7 +87,8 @@ class Member:
     part: str  # tower, monopile or platform
     ends: np.ndarray  # (2, 3)
     s: np.ndarray
-    outer: np.ndarray  # diameters (n,), or two sides of a rectangle (n, 2)
+    # diameters (n,), or two sides of a rectangle (n, 2): the first lies in the vertical plane through the axis, or along x if upright, before gamma
+    outer: np.ndarray
     t: np.ndarray
     E: np.ndarray
     G: np.ndarray

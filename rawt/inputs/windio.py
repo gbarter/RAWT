@@ -119,13 +119,32 @@ def _coefficient(c, s):
     return _at(c, s) if isinstance(c, dict) else array(c, len(s))
 
 
+# Lines by material, for the nominal diameter d (m): mass / d^2, diameter of the volume / d, EA / d^2 and EA / d^3, from the library of MoorPy
+LINES = dict(chain=(20.0e3, 1.80, 85.6e9, -3.93e7), chain_stud=(21.9e3, 1.89, 88.0e9, 0.0), wire=(5293.0, 1.18, 97.1e9, 0.0),
+             polyester=(679.0, (4 * 679 / (np.pi * 1380)) ** 0.5, 14 * 308e6, 0.0), nylon=(585.0, (4 * 585 / (np.pi * 1140)) ** 0.5, 5 * 207e6, 5 * 230e6))
+
+
+def _line_type(x):
+    """windIO gives the mass and stiffness only of custom lines.  The diameter is that of the volume, as in WISDEM."""
+    out = {k: v if isinstance(v, str) else number(v) for k, v in x.items()}
+    if "mass_density" not in out or "stiffness" not in out:
+        kind = str(x.get("type", "")).lower()
+        kind = "chain_stud" if kind in ("chain_stud", "chain_studlink", "chain_stud_link") else kind
+        if kind not in LINES:
+            raise ValueError("line type {}: give mass_density and stiffness, or one of the types {}".format(x["name"], ", ".join(LINES)))
+        mass, ratio, a, b = LINES[kind]
+        d = out["diameter"] / ratio
+        out = {"mass_density": mass * d**2, "stiffness": a * d**2 + b * d**3} | out
+    return out
+
+
 def _mooring(m, place):
     points = []
     for n in m["nodes"]:
         x = place[n["joint"]] if "joint" in n else array(n["location"])
         points.append({**{k: v for k, v in n.items() if k not in ("node_type", "joint", "location")}, "type": {"connection": "free"}.get(n["node_type"], n["node_type"]), "location": x})
     lines = [dict(name=x["name"], ends=(x["node1"], x["node2"]), type=x["line_type"], length=number(x["unstretched_length"])) for x in m["lines"]]
-    types = {x["name"]: {k: v if isinstance(v, str) else number(v) for k, v in x.items()} for x in m["line_types"]}
+    types = {x["name"]: _line_type(x) for x in m["line_types"]}
     return Mooring(points, lines, types)
 
 

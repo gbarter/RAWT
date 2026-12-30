@@ -109,6 +109,8 @@ class TowerModel:
         if self.soil:
             f.foundation = np.zeros((self.n, 2, 6))
             f.add_node_matrix(0, K=np.zeros(6))
+        elif turbine.support == "floating":
+            f.add_node_matrix(0, K=np.zeros(6), offset=-xyz[0])  # water and moorings, about the origin
         elif pile is None and site.foundation is not None:
             f.add_node_matrix(0, K=site.foundation)
         else:
@@ -122,14 +124,19 @@ class TowerModel:
         for mass, at in turbine.point_masses:
             node = int(np.argmin(np.abs(self.z - at[2])))
             f.add_mass(node, mass, np.asarray(at) - xyz[node])
+        if turbine.support == "floating":
+            f.add_mass(0, 1.0)  # the platform
         for q, load in enumerate(loads):
             c = f.add_case(gravity=(0, 0, -site.gravity), geometric=True)
             top = self.hub @ load
             c.add_node_force(self.n, top[:3], top[3:])
             for e in range(self.n):
                 c.add_dist_load(e, np.zeros(3))
+            if turbine.support == "floating":
+                c.add_arm_force(0, -xyz[0], np.zeros(3))
         self.model = f.build(stations=(0.0,))
         self.n_cases = len(loads)
+        self.more_interface = np.arange(0)  # further degrees of freedom at which motions cause forces, see `response.Response`
         self.free = np.flatnonzero(~self.model.fixed.ravel())
         self.set(self.given["outer"], self.given["t"])
 
