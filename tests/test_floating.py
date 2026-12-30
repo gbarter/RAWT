@@ -354,7 +354,7 @@ def test_panels_against_strips():
 
 
 def as_in_openfast(cases, **options):
-    """The VolturnUS-S with the tower, the mass of the platform and the drag are those of the OpenFAST model; docs/validation.md explains the differences."""
+    """The VolturnUS-S with a tower that does not twist, and with the tower, the mass of the platform and the drag are those of the OpenFAST model; docs/validation.md explains the differences."""
     with open(os.path.join(EXAMPLES, "..", "tests", "data", "openfast_volturnus.json")) as f:
         data = json.load(f)
     t = turbine("VolturnUS-S", outer_column=5165.3)
@@ -367,6 +367,7 @@ def as_in_openfast(cases, **options):
     line = [np.polyfit(given["height"], given[k], 6) for k in ("mass", "stiffness")]
     tower.rho = np.polyval(line[0], z) / (np.pi / 4 * (tower.outer**2 - inner**2))
     tower.E = np.polyval(line[1], z) / (np.pi / 64 * (tower.outer**4 - inner**4))
+    tower.G = 1e3 * np.asarray(tower.G)  # the tower of ElastoDyn does not twist, nor deform in shear
     for m in t.part("platform"):
         m.Cd = 1.637 * m.Cd
     a = Floating(t, n_azimuth=12, **options)
@@ -396,6 +397,9 @@ def test_against_openfast(panels):
         limits = (0.22, 0.08, 0.10) if panels else (0.22, 0.20, 0.07 if U != "0" else 0.45)
         for i, limit in zip((0, 2, 4), limits):
             assert abs(std[i] / c["motion_std"][i] - 1) < limit, (U, i)
+        if U != "0":
+            x = np.array([r["moment_" + k][q, 0, 1] for k in ("std", "del", "max")]) / 1e6 / c["side_side"][1:]
+            assert np.all(np.abs(x - 1) < ([0.17, 0.13, 0.29] if panels else [0.26, 0.38, 0.39])), (U, x)
         x = np.array([r["moment_" + k][q, 0, 0] for k in ("mean", "std", "del", "max")]) / 1e6 / c["fore_aft"]
         assert np.all(np.abs(x - 1) < ([0.14, 0.2, 0.19, 0.17] if panels else [0.14, 0.28, 0.18, 0.19])), (U, x)
 

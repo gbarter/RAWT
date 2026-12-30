@@ -239,7 +239,7 @@ with OpenFAST for the IEA 15 MW monopile is in `docs/validation.md`. Open: curre
 and comparisons with OpenFAST for a pile in soil and for the IEA 10 and 22 MW turbines.
 Stage 3 is written: `rawt.floating` has a rigid platform (mass, hydrostatics, strip theory), catenary moorings and the mean position, and agrees with
 RAFT for the OC3 spar and the VolturnUS-S in waves. The derivatives with respect to tower, platform, ballast and moorings are exact;
-`examples/optimize_floating.py` uses them. The comparison with OpenFAST in wind and waves is in `docs/validation.md`. Open: side-side fatigue above 0.2 Hz, the second order speed filter,
+`examples/optimize_floating.py` uses them. The comparison with OpenFAST in wind and waves is in `docs/validation.md`. Open: side-side loads below rated power, slow changes of the rotor speed above it, the second order speed filter,
 currents, drag of the mooring lines, lines with several segments, and flexible platforms.
 Stage 4 is written: pyHAMS 2 has the radiation and excitation solver for deep and finite water, and panel meshes of joined members, with derivatives; `Floating(turbine, panels=True)`
 uses it. Open: pressures on the hull.
