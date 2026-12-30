@@ -9,7 +9,7 @@ import pytest
 import rawt
 from rawt import sea
 from rawt.fixed import Monopile, Onshore
-from rawt.omdao import FixedResponse, TowerStress, TubeMass
+from rawt.omdao import TurbineResponse, TowerStress, TubeMass
 from rawt.soil import pile_springs
 from rawt.turbine import Case, Waves
 
@@ -189,7 +189,7 @@ def test_damping_by_frequency():
 def test_components():
     t = turbine([3], soil_shear_modulus=None)
     p = om.Problem(reports=False)
-    r = FixedResponse(turbine=t, outputs=("moment_del", "moment_max"), settings=dict(n_elements=6, n_azimuth=6))
+    r = TurbineResponse(turbine=t, outputs=("moment_del", "moment_max"), settings=dict(n_elements=6, n_azimuth=6))
     p.model.add_subsystem("response", r, promotes=["*"])
     p.model.add_subsystem("pile", TubeMass(turbine=t, part="monopile"), promotes=["*"])
     p.model.add_subsystem("stress", TowerStress(tower=Monopile(t, n_elements=6, n_azimuth=6).tower, probability=[1.0]), promotes=["*"])

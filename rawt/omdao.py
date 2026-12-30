@@ -1,42 +1,50 @@
 """OpenMDAO components."""
 
+from dataclasses import replace
+
 import numpy as np
 import openmdao.api as om
 
 from .fixed import Fixed
+from .floating import Floating
+from .platform import Platform
 
-_UNITS = dict(moment="N*m", acceleration="m/s**2", frequency="Hz", motion=None)
+_UNITS = dict(moment="N*m", acceleration="m/s**2", frequency="Hz", tension="N")
+_INPUT_UNITS = dict(ballast=None, density="kg/m", stiffness="N")  # by the last part of the name; the others are lengths
 
 
-_INPUT_UNITS = dict(diameter="m", thickness="m", pile_diameter="m", pile_thickness="m")
+def _input_unit(name):
+    return _INPUT_UNITS.get(name.split("_")[-1], "m")
 
 
-class FixedResponse(om.ExplicitComponent):
-    """Response of a turbine on land or on a monopile in its load cases, as a function of tower, pile and the mass on top.
+class TurbineResponse(om.ExplicitComponent):
+    """Response of a turbine in its load cases, as a function of tower, monopile or floating platform with its moorings, and the mass on top.
 
     Inputs are the outer diameter and wall thickness (m) at the positions of the tower in the turbine file, `pile_diameter` and `pile_thickness` at those
-    of a monopile, and the mass, center of mass and inertia of nacelle and rotor.  Outputs are results of `Fixed.run`, with their exact derivatives.
+    of a monopile, and the mass, center of mass and inertia of nacelle and rotor.  Those of a floating platform are in `Floating.design`.  Outputs are results
+    of `Fixed.run` or `Floating.run`, with their exact derivatives.
     The rotor, its loads and all heights are fixed.
     """
 
     def initialize(self):
         self.options.declare("turbine", desc="rawt.Turbine")
         self.options.declare("outputs", default=("moment_del", "moment_max", "frequency"), desc="names of results")
-        self.options.declare("settings", default={}, types=dict, desc="arguments of Fixed")
+        self.options.declare("settings", default={}, types=dict, desc="arguments of Fixed or Floating")
 
     def setup(self):
-        self.analysis = a = Fixed(self.options["turbine"], **self.options["settings"])
+        t = self.options["turbine"]
+        self.analysis = a = (Floating if t.support == "floating" else Fixed)(t, **self.options["settings"])
         design = a.design
         x = design.pop("nacelle")
         self._names = list(design)
         for name, value in design.items():
-            self.add_input(name, value, units=_INPUT_UNITS[name])
+            self.add_input(name, value, units=_input_unit(name))
         self.add_input("nacelle_mass", x[0], units="kg")
         self.add_input("nacelle_cg", x[1:4], units="m")
         self.add_input("nacelle_inertia", x[4:], units="kg*m**2")
         res = a.run()
         for o in self.options["outputs"]:
-            self.add_output(o, res[o], units=_UNITS[o.split("_")[0]])
+            self.add_output(o, res[o], units=_UNITS.get(o.split("_")[0]))
         self.declare_partials("*", "*")
         # cases do not depend on each other, but share all inputs: the partials are dense
 
@@ -60,6 +68,40 @@ class FixedResponse(om.ExplicitComponent):
                 partials[o, i] = J[o, i].reshape(-1, J[o, i].shape[-1])
             d = J[o, "nacelle"].reshape(-1, 10)
             partials[o, "nacelle_mass"], partials[o, "nacelle_cg"], partials[o, "nacelle_inertia"] = d[:, :1], d[:, 1:4], d[:, 4:]
+
+
+class PlatformMass(om.ExplicitComponent):
+    """Mass of the structure of a floating platform, without ballast, from the inputs of `TurbineResponse` for its members."""
+
+    def initialize(self):
+        self.options.declare("turbine", desc="rawt.Turbine")
+
+    def setup(self):
+        members = [replace(m, ballast=[]) for m in self.options["turbine"].part("platform")]
+        self.platform = P = Platform(self.options["turbine"], members=members, check=False)
+        self._parts = {m.member.name + "_" + k: slice(at.start + p.start, at.start + p.stop) for m, at in zip(P.members, P.slices)
+                       for k, p in m.parts.items() if p.stop > p.start}
+        for k, p in self._parts.items():
+            self.add_input(k, P.x[p], units="m")
+        self.add_output("platform_mass", P.mass, units="kg")
+        self.declare_partials("*", "*")
+
+    def _set(self, inputs):
+        x = np.concatenate([inputs[k] for k in self._parts])
+        if not np.array_equal(x, self.platform.x):
+            self.platform.set(x)
+
+    def compute(self, inputs, outputs):
+        self._set(inputs)
+        outputs["platform_mass"] = self.platform.mass
+
+    def compute_partials(self, inputs, partials):
+        self._set(inputs)
+        e = np.zeros((4, 4))
+        e[3, 3] = 1.0
+        g = self.platform.reverse(moments=e).ravel()
+        for k, p in self._parts.items():
+            partials["platform_mass", k] = g[p]
 
 
 class TubeMass(om.ExplicitComponent):
@@ -97,7 +139,7 @@ class TubeMass(om.ExplicitComponent):
 
 
 class TowerStress(om.ExplicitComponent):
-    """Bending stress in the wall at the sections of tower and pile, from moments of `FixedResponse`.
+    """Bending stress in the wall at the sections of tower and pile, from moments of `TurbineResponse`.
 
     - stress_max (case, height) from the largest moments fore-aft and side-side, which are taken to act together
     - stress_range (height, 2): stress range of constant amplitude with the damage of all cases together, each case weighted with the
@@ -105,7 +147,7 @@ class TowerStress(om.ExplicitComponent):
     """
 
     def initialize(self):
-        self.options.declare("tower", desc="the TowerModel, `FixedResponse.analysis.tower` or `Fixed.tower`")
+        self.options.declare("tower", desc="the TowerModel, `TurbineResponse.analysis.tower` or `Fixed.tower`")
         self.options.declare("probability", desc="fraction of time in each load case")
         self.options.declare("slope", default=4.0, desc="of the S-N curve; must be that of the damage equivalent moments")
 

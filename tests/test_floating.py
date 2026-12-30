@@ -2,12 +2,14 @@
 import os
 
 import numpy as np
+import openmdao.api as om
 import pytest
 
 import rawt
 from rawt import sea
-from rawt.floating import Floating
+from rawt.floating import Floating, floating_grid
 from rawt.mooring import MooringLines, catenary, profile, rotation
+from rawt.omdao import PlatformMass, TurbineResponse
 from rawt.platform import Platform, PlatformMember, Strips
 from rawt.turbine import Case, Member, Site, Waves
 
@@ -217,3 +219,90 @@ def test_refused_input():
     t.mooring.points[0]["type"] = "free"
     with pytest.raises(ValueError, match="anchor to the platform"):
         MooringLines(t)
+
+
+# derivatives
+
+COARSE = dict(n_azimuth=6, n_elements=4, spacing=8.0, tower_shadow=False, frequencies=floating_grid(step=8e-4, coarse=4e-3, growth=1.1))
+OUTPUTS = ["moment_mean", "moment_std", "moment_del", "moment_max", "motion_std", "frequency", "platform_mean", "platform_std", "tension_mean"]
+
+
+@pytest.fixture(scope="module", params=["OC3spar", "VolturnUS-S", "variable ballast"])
+def analysis(request):
+    if request.param == "OC3spar":
+        t = turbine("OC3spar")
+    else:
+        t = turbine("VolturnUS-S")
+        for m in t.part("platform"):
+            if m.name.startswith("outer_column"):
+                m.ballast = [(0.0, 0.07, 5000.0)]
+            elif m.name.startswith("pontoon"):
+                m.ballast = [(0.0, 0.9, 1025.0 if request.param == "VolturnUS-S" else None)] if m.name != "pontoon1" else [(0.0, 0.8, 1025.0)]
+    t.cases = [Case(16.0, turbulence="B", waves=[Waves(6.0, 10.0, heading=20.0), Waves(2.0, 14.0, heading=-50.0)])]
+    a = Floating(t, **COARSE)
+    of = OUTPUTS + (["fill"] if a.fill is not None else [])
+    a.run()
+    return a, of, a.derivatives(of), a.design
+
+
+def pairs(y):
+    """Sums of the frequencies of the pairs of modes that are almost the same in both directions: each of them changes suddenly."""
+    y = y.copy()
+    for i in (0, 3, 6):
+        y[..., i] = y[..., i + 1] = y[..., i] + y[..., i + 1]
+    return y
+
+
+@pytest.mark.parametrize("group", ["diameter", "thickness", "nacelle", "ends", "outer", "t", "ballast", "mooring_anchor", "mooring_fairlead", "mooring_length",
+                                   "mooring_mass_density", "mooring_diameter", "mooring_stiffness"])
+def test_derivatives(analysis, group):
+    a, of, J, x = analysis
+    names = [group] if group in x else [k for k in x if k.endswith("_" + group) and "mooring" not in k]
+    assert names
+    rng = np.random.default_rng(3)
+    d = {k: rng.normal(size=x[k].shape) * np.maximum(np.abs(x[k]), 0.5 if group == "ends" else 0.0) for k in names}
+    h = 1e-5 if group in ("mooring_anchor", "mooring_length") else 1e-4
+
+    def at(s):
+        a.set(**{k: x[k] + s * h * d[k] for k in names})
+        return a.run()
+
+    try:
+        r = [at(s) for s in (-2, -1, 1, 2)]
+    finally:
+        a.set(**x)
+    for o in of:
+        y = [pairs(q[o]) if o == "frequency" else q[o] for q in r]
+        fd = (8 * (y[2] - y[1]) - (y[3] - y[0])) / (12 * h)
+        g = sum(J[o, k] @ d[k] for k in names)
+        g = pairs(g) if o == "frequency" else g
+        rounding = 1e-10 * np.abs(y[0]).max() / h
+        np.testing.assert_allclose(g, fd, rtol=0, atol=1e-3 * np.abs(fd).max() + rounding, err_msg=o)
+
+
+def test_components():
+    t = turbine("OC3spar")
+    t.cases = [Case(16.0, turbulence="B", waves=[Waves(6.0, 10.0)])]
+    p = om.Problem(reports=False)
+    of = ("moment_del", "platform_mean", "platform_std", "tension_mean")
+    p.model.add_subsystem("response", TurbineResponse(turbine=t, outputs=of, settings=COARSE), promotes=["*"])
+    p.model.add_subsystem("steel", PlatformMass(turbine=t), promotes=["*"])
+    p.setup()
+    p.run_model()
+    a = Floating(t, **COARSE)
+    for o in of:
+        np.testing.assert_allclose(p[o], a.run()[o])
+    ballast = [np.pi / 4 * (m.outer[0] - 2 * m.t[0]) ** 2 * m.length * (b - c) * rho for m in t.part("platform") for c, b, rho in m.ballast]
+    np.testing.assert_allclose(p["platform_mass"][0] + sum(ballast), a.platform.mass, rtol=1e-3)
+    J = p.compute_totals([*of, "platform_mass"], ["mooring_length", "center_spar_outer", "nacelle_mass"])
+    e = np.zeros(p["center_spar_outer"].shape)
+    e[0], h = 1.0, 1e-4
+    x = p["center_spar_outer"].copy()
+    values = []
+    for s in (-1, 1):
+        p["center_spar_outer"] = x + s * h * e
+        p.run_model()
+        values.append({o: p[o].copy() for o in (*of, "platform_mass")})
+    for o in (*of, "platform_mass"):
+        fd = (values[1][o] - values[0][o]) / (2 * h)
+        np.testing.assert_allclose(J[o, "center_spar_outer"][:, 0], fd.ravel(), rtol=0, atol=1e-3 * np.abs(fd).max(), err_msg=o)

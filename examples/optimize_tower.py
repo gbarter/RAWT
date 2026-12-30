@@ -8,7 +8,7 @@ import numpy as np
 import openmdao.api as om
 
 import rawt
-from rawt.omdao import FixedResponse, TubeMass, TowerStress
+from rawt.omdao import TurbineResponse, TubeMass, TowerStress
 
 SLOPE = 5.0  # of the S-N curve for more than 1e7 cycles
 YEARS = 20.0
@@ -22,7 +22,7 @@ def problem(n_elements=10):
     turbine = rawt.read(os.path.join(here, "IEA-3.4-130-RWT.yaml"), os.path.join(here, "onshore.yaml"))
     p = om.Problem(reports=False)
     m = p.model
-    response = FixedResponse(turbine=turbine, outputs=("moment_del", "moment_max", "frequency"), settings=dict(slope=SLOPE, n_elements=n_elements))
+    response = TurbineResponse(turbine=turbine, outputs=("moment_del", "moment_max", "frequency"), settings=dict(slope=SLOPE, n_elements=n_elements))
     m.add_subsystem("mass", TubeMass(turbine=turbine), promotes=["*"])
     m.add_subsystem("response", response, promotes=["*"])
     tower = turbine.tower

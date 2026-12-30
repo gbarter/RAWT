@@ -1,19 +1,23 @@
 """Analysis of a floating turbine: a rigid platform with moorings, and the flexible tower on it."""
 
+import itertools
 import warnings
 from dataclasses import replace
 
 import numpy as np
 from scipy.optimize import brentq
 
-from . import sea
+from . import sea, statistics
 from .aero import cross_matrix
 from .fixed import Fixed
 from .mooring import MooringLines, rotation
-from .platform import Platform, PlatformMember, point_mass
+from .platform import Platform, PlatformMember, Strips, buoyancy_stiffness, cross_matrix_of, point_mass
 from .response import Response
 
 DEG = np.pi / 180
+EPS = np.zeros((3, 3, 3))  # EPS[i, a, d] v_a r_d is the cross product of v and r
+EPS[0, 1, 2] = EPS[1, 2, 0] = EPS[2, 0, 1] = 1.0
+EPS[0, 2, 1] = EPS[2, 1, 0] = EPS[1, 0, 2] = -1.0
 
 
 def floating_grid(low=5e-4, step=4e-4, middle=0.06, coarse=1.2e-3, fine=1.2, high=5.0, growth=1.02):
@@ -90,6 +94,7 @@ class FloatingResponse(Response):
         else:
             warnings.warn("the drag of the water did not converge")
         self.drag_iterations, self.drag, self.velocity_covariance = step, Bo, C
+        self.drag_factors, self.strip_drag = b, Bs
         A[ff] += iw * (To.T @ Bo @ To)
         P[:, foot, first:] += To.T @ Fd
 
@@ -97,6 +102,195 @@ class FloatingResponse(Response):
         """Transfer functions and adjoint vectors of the motions of the platform at the origin (m, rad)."""
         c = self.To @ self.Phi_I[self.foot]
         return self._outputs(np.broadcast_to(c, (len(self.w),) + c.shape).astype(complex))
+
+
+    # ---- derivatives ----
+    def _prepare(self):
+        """What the derivatives of all results share."""
+        if hasattr(self, "_shared"):
+            return self._shared
+        s, T, w, strips = self.state, self.tower, self.w, self.state["strips"]
+        waves, n, first, site = self.sea.waves, len(strips), 6 + len(T.dry), T.turbine.site
+        nw, J = len(w), len(waves)
+        out = {}
+        # velocity of the water and pressure of each wave (wave, w, strip, 4), and their derivatives with respect to the position
+        kin = [sea.kinematics(w, self.sea.k, strips.r, x.heading * DEG, site.depth, site.rho_water, site.gravity, derivative=True) for x in waves]
+        out["wave"], out["slope"] = [x[0] for x in kin], [x[1] for x in kin]
+        c, dc = np.ones((nw, n), complex), np.zeros((nw, n), complex)
+        at = s["diffraction"]
+        if np.any(at) and J:
+            y, dy = sea.diffraction(self.sea.k[:, None] * strips.radius[at], derivative=True)
+            c[:, at], dc[:, at] = 0.5 * y, 0.5 * dy * self.sea.k[:, None]
+        out["c"], out["dc"] = c, dc
+        P = out["P"] = np.concatenate((np.broadcast_to(np.eye(3), (n, 3, 3)), -cross_matrix_of(strips.r)), axis=2)  # motion of a strip from that of the origin
+        h, y = self.platform()
+        out["y"] = y
+        out["compliance"] = Hc = y @ self.Phi_I[self.foot].T @ self.To.T
+        Sw = self.S[:, :first, :first]
+        A = Sw @ np.conj(np.swapaxes(h[:, :, :first], 1, 2))  # (w, load, 6)
+        out["wind_load"], out["wind_motion"] = A, self.Y[:, :, :first] @ A
+        weight, iw = self.weight, 1j * w
+        Xw = h[:, :, :first] @ A  # x S x^H
+        out["Cx"] = Cx = np.einsum("w,wij->ij", weight * w**2, Xw).real
+        out["S"] = S = [self.S[:, first + j, first + j].real for j in range(J)]
+        V = out["V"] = [out["wave"][j][..., :3] - iw[:, None, None] * np.einsum("nia,wa->wni", P, h[:, :, first + j]) for j in range(J)]
+        # covariance of the relative velocity in global axes, and its derivative with respect to the position
+        C3 = np.einsum("nia,ab,njb->nij", P, Cx, P)
+        gamma = np.zeros((n, 3, 3, 3))
+        # d(P Cx P^T) / dr: P_i,3+a changes by e_iad dr_d
+        gamma += 2 * np.einsum("nia,ab,jbd->nijd", P, Cx[:, 3:], EPS)
+        theta = [h[:, 3:, first + j] for j in range(J)]
+        for j in range(J):
+            v = (weight * S[j])[:, None, None] * V[j].conj()
+            C3 += np.einsum("wni,wnj->nij", v, V[j]).real
+            slope = out["slope"][j][:, :, :3] - iw[:, None, None, None] * np.einsum("jbd,wb->wjd", EPS, theta[j])[:, None]
+            gamma += 2 * np.einsum("wni,wnjd->nijd", v, slope, optimize=True).real
+        out["C3"], out["gamma"] = C3, gamma
+        # change of the covariance (its four values in the axes of each strip) with the linearized drag b
+        a, half = strips.axes, strips.drag
+        cross = np.sqrt(half[:, 0] * half[:, 1])
+        Pa = np.einsum("nki,nia->nka", a, P)  # along the axes
+        M = np.zeros((n, 3, 3, n, 3, 3))  # C_n,ij by B_m,kl: 2 Re sum of -i w weight (P_n Hc P_m^T)_ik (V_m S V_n^H)_lj
+        g = np.einsum("w,wab,wcd->abcd", -iw * weight * w**2, Hc, Xw, optimize=True).real
+        M += np.einsum("nia,mkb,abcd,mlc,njd->nijmkl", Pa, Pa, g, Pa, Pa, optimize=True)
+        for j in range(J):
+            Va = np.einsum("nki,wni->wnk", a, V[j]).reshape(nw, -1)
+            f = -iw * weight * S[j]
+            g = np.empty((6, 6, 3 * n, 3 * n))
+            for i in range(6):
+                for k in range(6):
+                    x = (f * Hc[:, i, k])[:, None] * Va
+                    g[i, k] = x.real.T @ Va.real + x.imag.T @ Va.imag  # real part of x^T conj(Va)
+            M += np.einsum("nia,mkb,abmlnj->nijmkl", Pa, Pa, g.reshape(6, 6, n, 3, n, 3), optimize=True)
+        M = M + np.einsum("nijmkl->njimkl", M)
+        pick = lambda x: np.stack((x[:, 0, 0], x[:, 1, 1], x[:, 0, 1], x[:, 2, 2]), axis=1)
+        M = pick(M)  # (n, 4, m, 3, 3)
+        Cb = np.stack((half[:, 0] * M[..., 0, 0], half[:, 1] * M[..., 1, 1], cross * (M[..., 0, 1] + M[..., 1, 0]), half[:, 2] * M[..., 2, 2]), axis=-1).reshape(4 * n, 4 * n)
+        C = pick(self.velocity_covariance)
+        f = np.zeros((n, 4, 4))
+        f[:, :3, :3] = sea.drag_damping(C[:, :3], derivative=True)[1]
+        root = np.sqrt(np.maximum(C[:, 3], 0))
+        f[:, 3, 3] = 0.5 * np.sqrt(8 / np.pi) * np.where(root > 0, 1 / np.where(root > 0, root, 1.0), 0.0)
+        F = np.zeros((4 * n, 4 * n))
+        for i in range(n):
+            F[4 * i:4 * i + 4, 4 * i:4 * i + 4] = f[i]
+        out["by_drag"] = np.linalg.solve(np.eye(4 * n) - F @ Cb, F)  # weights of b -> weights of C
+        self._shared = out
+        return out
+
+    def _wave_table(self):
+        """For each wave all factors of the motion of a strip in the derivatives of its loads: (w, 25 n), real and minus imaginary parts below each other."""
+        z, strips, w, a = self._prepare(), self.state["strips"], self.w, self.state["strips"].axes
+        if "table" not in z:
+            iw, c = 1j * w[:, None, None], z["c"][..., None]
+            z["Bg"] = Bg = np.einsum("nki,nkl,nlj->nij", a, self.strip_drag, a)
+            z["table"] = []
+            for y, slope in zip(z["wave"], z["slope"]):
+                u, p = y[..., :3], y[..., 3:]
+                iu = iw * u
+                sides, ends = np.einsum("nij,wnj->wni", strips.sides, iu), np.einsum("nij,wnj->wni", strips.ends, iu)
+                force = c * sides + ends + p * strips.face + np.einsum("nij,wnj->wni", Bg, u)
+                S = slope[:, :, :3]
+                change = iw[..., None] * (c[..., None] * (strips.sides @ S) + strips.ends @ S) + Bg @ S + strips.face[:, :, None] * slope[:, :, 3:]
+                x = np.concatenate((u, c * iu, iu, p, force, z["dc"][..., None] * sides, change.reshape(len(w), -1, 9)), axis=2).reshape(len(w), -1)
+                z["table"].append(np.concatenate((x.real, -x.imag)))
+        return z["table"]
+
+    def _drag_weights(self, motion, sums):
+        """Weights (n, 3, 3) of the drag matrices in global axes.  motion: (6, 6), sums: products of the motion of the origin and the velocity (6, n, 3)."""
+        P = self._prepare()["P"]
+        return P @ (motion @ np.swapaxes(P, 1, 2) + np.swapaxes(sums, 0, 1))
+
+    def adjoint(self, h, y, v, seeds, bending):
+        """As `Response.adjoint`.  The last item is a dictionary with weights of the change of the mooring stiffness at the origin, and of the strips."""
+        T, w, name = self.tower, self.w, "case{}.".format(self.case)
+        z = self._prepare()
+        strips, a, half = self.state["strips"], self.state["strips"].axes, self.state["strips"].drag
+        n, nd, J = len(strips), len(T.dry), len(self.sea.waves)
+        first, iw = 6 + nd, 1j * w
+        P, b = z["P"], self.drag_factors
+        cross = np.sqrt(half[:, 0] * half[:, 1])
+        q = 2 * self.weight[:, None] * (self.f[:, None] ** np.array(statistics.ORDERS) @ seeds)
+        x = np.einsum("wml,wol->wom", self.Y, v, optimize=True)
+        e, row = self._rows()
+        to = self.Phi_I[self.foot].T @ self.To.T  # modes -> motion of the origin
+        share_x, share_y = self._share[:, :, T.dry]
+        table, Bg = self._wave_table(), z["Bg"]
+        local = lambda W: np.einsum("nki,nij,nlj->nkl", a, W, a)
+
+        def with_waves(Y, V, columns=slice(None)):
+            """Sums over frequencies and waves of the motion of the origin, for adjoint motions Y (w, r, 6) and loads V (w, r, load), times the table (6, n, 25)."""
+            out = 0.0
+            for j in range(J):
+                t = np.einsum("wra,wr->wa", Y, V[:, :, first + j])
+                x = table[j] if columns == slice(None) else table[j].reshape(-1, n, 25)[:, :, columns].reshape(2 * len(w), -1)
+                out = out + np.concatenate((t.real, t.imag)).T @ x
+            return out.reshape(6, n, -1) if J else np.zeros((6, n, 25))[:, :, columns]
+
+        for o in range(h.shape[1]):
+            if not np.any(seeds[:, o]):
+                yield {}, {}, None
+                continue
+            Ys, Xs, Vs = (q[:, o, None] * y[:, o])[:, None], x[:, o][:, None], v[:, o][:, None]
+            # weights of the linearized drag b of each strip
+            Yo, Xo = Ys @ to, Xs @ to
+            D = np.einsum("w,wra,wrb->ab", -iw, Yo, Xo).real
+            W = local(self._drag_weights(D, with_waves(Yo, Vs, slice(0, 3))))
+            gb = np.stack((half[:, 0] * W[:, 0, 0], half[:, 1] * W[:, 1, 1], cross * (W[:, 0, 1] + W[:, 1, 0]), half[:, 2] * W[:, 2, 2]), axis=1)
+            mu = (gb.ravel() @ z["by_drag"]).reshape(n, 4)
+            L = np.zeros((n, 3, 3))  # weights of the covariance of the relative velocity, along the axes and then in global axes
+            L[:, 0, 0], L[:, 1, 1], L[:, 2, 2] = mu[:, 0], mu[:, 1], mu[:, 3]
+            L[:, 0, 1] = L[:, 1, 0] = 0.5 * mu[:, 2]
+            Lg = np.einsum("nki,nkl,nlj->nij", a, L, a)
+            by_axes = 2 * np.einsum("nkl,nij,nlj->nki", L, z["C3"], a)
+            by_r = np.einsum("nij,nijd->nd", Lg, z["gamma"])
+            # that covariance changes with the motion of the origin: six more pairs of adjoint and response
+            P6 = np.einsum("nia,nij,njb->ab", P, Lg, P)
+            scale = (2 * self.weight * w**2)[:, None, None]
+            X6 = scale * (z["wind_motion"] @ P6)
+            V6 = np.zeros((len(w), 6, h.shape[2]), complex)
+            V6[:, :, :first] = np.swapaxes(scale * (z["wind_load"] @ P6), 1, 2)
+            for j in range(J):
+                V6[:, :, first + j] = (-2 * iw * self.weight * z["S"][j])[:, None] * np.einsum("nia,nij,wnj->wa", P, Lg, z["V"][j].conj(), optimize=True)
+            X6 = X6 + self.Y[:, :, first:] @ np.swapaxes(V6[:, :, first:], 1, 2)
+            Ys, Xs, Vs = np.concatenate((Ys, z["y"]), axis=1), np.concatenate((Xs, np.swapaxes(X6, 1, 2)), axis=1), np.concatenate((Vs, V6), axis=1)
+            # weights of the matrices of the tower
+            m = Ys.shape[2]
+            Yf, Xf = Ys.reshape(-1, m), Xs.reshape(-1, m)
+            many = lambda c: np.repeat(c, Ys.shape[1])[:, None]
+            parts = lambda u, sign: np.concatenate((u.real, sign * u.imag))
+            product = lambda A: parts(A, -1).T @ parts(Xf, 1)
+            plain, sym, twice = -product(Yf), -product(many(self.complex) * Yf), product(many(w**2) * Yf)
+            WK = self.Phi @ (0.5 * (sym + sym.T) + 0.5 * (plain - plain.T)) @ self.Phi.T
+            WM = self.Phi @ twice @ self.Phi.T
+            weights = {name + "stiffness": WK, name + "mass_matrix": 0.5 * (WM + WM.T)}
+            if bending:
+                at = 6 * e[o] + np.arange(12)
+                We, Wm = np.zeros((T.n, 12, 12)), np.zeros((T.n, 12, 12))
+                We[e[o], row[o]] = self.Phi[at] @ ((q[:, o] * self.complex) @ x[:, o]).real
+                Wm[e[o], row[o]] = -self.Phi[at] @ ((q[:, o] * w**2) @ x[:, o]).real
+                weights[name + "element_stiffness"], weights[name + "element_mass_matrix"] = We, Wm
+            # drag of the tower in the wind
+            left, right = Ys @ self.Phi_I.T, Xs @ self.Phi_I.T
+            node = np.einsum("w,wri,wri->i", iw, left, right).real
+            g = np.zeros((T.n_cases, T.n))
+            g[self.case, T.dry] = -node @ (share_x + 0.5 * share_y) + np.einsum("wre,wre->e", left @ share_x, Vs[:, :, 6:first]).real
+            # platform
+            Yo, Xo = Ys @ to, Xs @ to
+            D = np.einsum("w,wra,wrb->ab", -iw, Yo, Xo).real
+            sums = with_waves(Yo, Vs)
+            W = self._drag_weights(D, sums[:, :, :3])
+            by_axes += np.einsum("nkl,nij,nlj->nki", self.strip_drag, W + np.swapaxes(W, 1, 2), a)
+            W = local(W)
+            both = W[:, 0, 1] + W[:, 1, 0]
+            ratio = np.sqrt(half[:, 1] / np.where(half[:, 0] > 0, half[:, 0], 1.0)), np.sqrt(half[:, 0] / np.where(half[:, 1] > 0, half[:, 1], 1.0))
+            by_half = np.stack((b[:, 0] * W[:, 0, 0] + 0.5 * ratio[0] * b[:, 2] * both, b[:, 1] * W[:, 1, 1] + 0.5 * ratio[1] * b[:, 2] * both, b[:, 3] * W[:, 2, 2]), axis=1)
+            by_r += np.einsum("nij,njb,iad,nba->nd", Bg, P, EPS, np.broadcast_to((D + D.T)[:, 3:], (n, 6, 3)), optimize=True)
+            G = P @ np.swapaxes(sums, 0, 1)  # (strip, 3, 25)
+            by_sides, by_ends, by_face, by_radius = G[:, :, 3:6], G[:, :, 6:9], G[:, :, 9], np.einsum("nii->n", G[:, :, 13:16])
+            by_r += np.einsum("bnc,dcb->nd", sums[3:, :, 10:13], EPS) + np.einsum("niid->nd", G[:, :, 16:].reshape(n, 3, 3, 3))
+            yield weights, dict(drag=g * T.length), dict(stiffness=-np.einsum("wra,wrb->ab", Yo, Xo).real, strips=dict(
+                r=by_r, axes=by_axes, drag=by_half, sides=by_sides, ends=by_ends, face=by_face, radius=by_radius))
 
 
 class Floating(Fixed):
@@ -117,6 +311,7 @@ class Floating(Fixed):
     """
 
     supports = ("floating",)
+    n_frequencies = 8  # six of the platform, and two of the tower
 
     def __init__(self, turbine, damping=0.01, frequencies=None, spacing=2.5, **options):
         self.spacing = spacing
@@ -166,9 +361,9 @@ class Floating(Fixed):
         x[-1] = point_mass(P.moments)
         x[-1, 1:4] -= at
         T.model.set("point_mass", x)
-        still = np.zeros(6)
+        still, self._need, self._positions = np.zeros(6), None, None
         K0 = self.lines.stiffness(still) if self.lines else np.zeros((6, 6))
-        K0 = 0.5 * (K0 + K0.T)
+        self.K0 = K0 = 0.5 * (K0 + K0.T)
         K = P.buoyancy_stiffness() + K0 + (0.0 if self.turbine.platform_stiffness is None else self.turbine.platform_stiffness)
         x = T.model.get("node_matrix")
         x[-1, 3:39], x[-1, 39:] = K.ravel(), P.added_mass.ravel()
@@ -206,11 +401,225 @@ class Floating(Fixed):
             self.mean.append(X)
             self.states.append(dict(stiffness=Km - K0, strips=P.strips, diffraction=self.diffraction))
 
-    def set(self, **values):
-        raise NotImplementedError("changes of the design are not implemented yet for floating turbines: make a new Floating")
+    # ---- design and derivatives ----
+    @property
+    def design(self):
+        """The design by name: that of the tower, see `Fixed.design`; for each member of the platform its `ends`, `outer` sizes, wall thickness `t` and `ballast`
+        (filled height as a fraction of the length, and density, for each ballast), after the name of the member; and for all lines of the mooring
+        `mooring_anchor` (x, y, z of the first, then of the second, ...), `mooring_fairlead`, `mooring_length`, `mooring_mass_density` (kg/m in air),
+        `mooring_diameter` and `mooring_stiffness` (EA).  All are vectors."""
+        return self._split(self._x())
 
-    def derivatives(self, *arguments, **options):
-        raise NotImplementedError("derivatives are not implemented yet for floating turbines")
+    def _x(self):
+        T = self.tower
+        return np.concatenate((T.outer, T.t, T.nacelle, self.platform.x, self.lines.x if self.lines else []))
+
+    def _size(self):
+        return len(self._x())
+
+    @property
+    def _index(self):
+        """Position in the design of the values of each input."""
+        if self._positions is None:
+            n = 2 * len(self.tower.outer) + 10
+            out = self.tower.split(np.arange(n))
+            for m, at in zip(self.platform.members, self.platform.slices):
+                for k, p in m.parts.items():
+                    if p.stop > p.start:
+                        out[m.member.name + "_" + k] = n + at.start + np.arange(p.start, p.stop)
+            if self.lines:
+                x = n + len(self.platform.x) + np.arange(len(self.lines.x)).reshape(-1, 10)
+                for k, columns in (("anchor", [0, 1, 2]), ("fairlead", [3, 4, 5]), ("length", [6]), ("mass_density", [7]), ("diameter", [8]), ("stiffness", [9])):
+                    out["mooring_" + k] = x[:, columns].ravel()
+            self._positions = out
+        return self._positions
+
+    def _split(self, x):
+        return {k: x[..., i] for k, i in self._index.items()}
+
+    def set(self, **values):
+        """Change the design, with the names of `design`.  The height of variable ballast follows from the rest."""
+        now = self._x()
+        unknown = set(values) - set(self._index)
+        if unknown:
+            raise ValueError("unknown inputs: {}".format(", ".join(sorted(unknown))))
+        for k, v in values.items():
+            if v is not None:
+                now[self._index[k]] = np.ravel(v)
+        T, n = self.tower, len(self.tower.outer)
+        T.set(now[:n], now[n:2 * n], now[2 * n:2 * n + 10])
+        p = 2 * n + 10 + len(self.platform.x)
+        if self.lines:
+            self.lines.set(now[p:])
+        x = now[2 * n + 10:p]
+        if self.fill is not None:
+            x = self._refill(x)
+        self.platform.set(x)
+        self.balance()
+        self._result = None
+
+    def _spaces(self):
+        """Position in the design of the platform of the height of each variable ballast, and the height (fraction of the length) of its space."""
+        out = []
+        for m, given, at in zip(self.platform.members, self.turbine.part("platform"), self.platform.slices):
+            for i, (a, b, rho) in enumerate(given.ballast):
+                if rho is None:
+                    out.append((at.start + m.parts["ballast"].start + 2 * i, b - a))
+        return np.array([i for i, _ in out]), np.array([h for _, h in out])
+
+    def _missing(self):
+        """Mass of everything minus the displaced water and the pull of the moorings."""
+        x = self.tower.model.get("point_mass")
+        site = self.turbine.site
+        pull = self.lines.force(np.zeros(6))[2] / site.gravity if self.lines else 0.0
+        return self.tower.model.mass - x[-1, 0] + self.platform.mass - pull - site.rho_water * self.platform.volume[0]
+
+    def _refill(self, x):
+        at, height = self._spaces()
+        P = self.platform
+
+        def need(fill):
+            x[at] = fill * height
+            P.set(x)
+            return self._missing()
+
+        if need(1e-9) > 0 or need(1.0) < 0:
+            raise ValueError("the platform does not float at its draft with any amount of variable ballast")
+        self.fill = brentq(need, 1e-9, 1.0, xtol=1e-14)
+        x[at] = self.fill * height
+        return x
+
+    def _by_state(self, q):
+        """Derivatives of the forces of the moorings with respect to the position and to the lines."""
+        s = self.states[q]
+        if "lines" not in s:
+            L, Y, still, h = self.lines, self.mean[q], np.zeros(6), 1e-30
+            n = len(L.x)
+            step = lambda f: f.imag / h
+            F_Y, K_Y = np.zeros((6, 6)), np.zeros((36, 6))
+            for i in range(6):
+                X = Y + 1j * h * np.eye(6)[i]
+                F_Y[:, i], K_Y[:, i] = step(L.force(X)), step(L.stiffness(X)).ravel()
+            F_x, K_x, K0_x = np.zeros((6, n)), np.zeros((36, n)), np.zeros((36, n))
+            for i in range(n):
+                x = L.x + 1j * h * np.eye(n)[i]
+                K0 = step(L.stiffness(still + 0j, x))
+                F_x[:, i], K_x[:, i], K0_x[:, i] = step(L.force(Y + 0j, x)), step(L.stiffness(Y + 0j, x)).ravel(), 0.5 * (K0 + K0.T).ravel()
+            s["lines"] = F_Y, K_Y, F_x, K_x, K0_x
+        return s["lines"]
+
+    def _rows(self, q, items, direct=None):
+        """As `Fixed._rows`.  direct: (item, 6 + number of values of the lines), further derivatives with respect to the mean position and to the lines."""
+        T, P, X = self.tower, self.platform, self.mean[q]
+        at = T.model.get("xyz")[0]
+        case = "case{}.".format(q)
+        # the mean position follows from the displacement of the foot
+        def position(u):
+            return np.concatenate((u[:3] + (rotation(u[3:]) - np.eye(3)) @ -at, u[3:]))
+
+        u = T.model.static(q).disp[0]
+        J = np.array([position(u + 1e-30j * e).imag / 1e-30 for e in np.eye(6)]).T
+        place = []
+        for i in range(6):
+            w = np.zeros((T.n + 1, 6))
+            w[0] = J[i]
+            place.append(({case + "disp": w}, {}, None))
+        names = ("point_mass", "node_matrix", case + "arm_force", case + "node_force")
+        tower, raw, extra = [], {k: [] for k in names}, []
+        items = iter(items)
+        count = 0
+        while part := list(itertools.islice(items, 24)):
+            count += len(part)
+            extra += [x[2] for x in part]
+            rows, g = T.reverse([x[:2] for x in part], names)
+            tower.append(rows)
+            for k in names:
+                raw[k].append(g[k])
+        rows, g = T.reverse([x[:2] for x in place], names)
+        tower.append(rows)
+        pick = lambda g: (g["point_mass"][:, -1], g["node_matrix"][:, -1, 3:39], g["node_matrix"][:, -1, 39:],
+                          np.concatenate((g[case + "arm_force"][:, 0, 3:], g[case + "node_force"][:, 0, 3:]), axis=1))
+        mass, K, M, F = (np.concatenate(x) for x in zip(*([pick({k: np.concatenate(v) for k, v in raw.items()})] if count else []), pick(g)))
+        rows = np.concatenate(tower)
+        dK = np.array([np.zeros(36) if x is None else x["stiffness"].ravel() for x in extra] + 6 * [np.zeros(36)])
+        n_lines = len(self.lines.x) if self.lines else 0
+        by_lines = np.zeros((count + 6, n_lines))
+        K0 = self.K0
+        by_Y = F @ K0
+        if self.lines:
+            F_Y, K_Y, F_x, K_x, K0_x = self._by_state(q)
+            by_Y = by_Y + F @ F_Y + dK @ K_Y
+            by_lines = F @ F_x + dK @ K_x + (K - dK + (F[:, :, None] * X).reshape(-1, 36)) @ K0_x
+        if direct is not None:
+            by_Y[:count] += direct[:, :6]
+            by_lines[:count] += direct[:, 6:]
+        # implicit: the position X changes the forces, which change X
+        S = by_Y[:count] @ np.linalg.inv(np.eye(6) - by_Y[count:])
+        rows, mass, K, M, F, by_lines = (x[:count] + S @ x[count:] for x in (rows, mass, K, M, F, by_lines))
+        # platform
+        site = self.turbine.site
+        slope = np.array([point_mass(P.moments + 1e-30j * e.reshape(4, 4)).imag / 1e-30 for e in np.eye(16)]).T
+        by_moments = (mass @ slope).reshape(-1, 4, 4)
+        B = np.array([buoyancy_stiffness(e[:4], e[4:], site).ravel() for e in np.eye(10)]).T
+        by_water = K @ B
+        g = site.rho_water * site.gravity
+        by_water[:, 0] += g * F[:, 2]
+        by_water[:, 2] += g * F[:, 3]
+        by_water[:, 1] -= g * F[:, 4]
+        strips = None
+        if any(x is not None for x in extra):
+            shape = Strips.fields
+            strips = {k: np.array([np.zeros((len(P.strips),) + shape[k]) if x is None else x["strips"][k] for x in extra]) for k in next(x for x in extra if x is not None)["strips"]}
+        by_platform = P.reverse(moments=by_moments, volume=by_water[:, :4], plane=by_water[:, 4:], added_mass=M.reshape(-1, 6, 6), strips=strips)
+        rows = np.concatenate((rows, by_platform, by_lines), axis=1)
+        return rows if self.fill is None else self._by_fill(rows)
+
+    def _by_fill(self, rows):
+        """Add the change of the variable ballast, which keeps the draft."""
+        at, height, need = self._fill_derivatives()
+        by_fill = rows[:, 2 * len(self.tower.outer) + 10 + at] @ height
+        rows = rows - np.outer(by_fill, need)
+        rows[:, 2 * len(self.tower.outer) + 10 + at] = 0.0
+        return rows
+
+    def _fill_derivatives(self):
+        """Position and height of the spaces, see `_spaces`, and derivatives of the filled fraction, with the opposite sign."""
+        n, site = 2 * len(self.tower.outer) + 10, self.turbine.site
+        if self._need is None:
+            at, height = self._spaces()
+            e = np.zeros((4, 4))
+            e[3, 3] = 1.0
+            need = np.zeros(self._size())
+            need[:n] = self.tower.reverse([({"mass": 1.0}, {})])[0]
+            need[n:n + len(self.platform.x)] = self.platform.reverse(moments=e, volume=np.array([-site.rho_water, 0, 0, 0]))
+            if self.lines:
+                step = lambda i: self.lines.force(np.zeros(6) + 0j, self.lines.x + 1e-30j * np.eye(len(self.lines.x))[i])[2].imag / 1e-30
+                need[n + len(self.platform.x):] = [-step(i) / site.gravity for i in range(len(self.lines.x))]
+            slope = need[n + at] @ height
+            need[n + at] = 0.0  # these heights are not inputs any more
+            self._need = at, height, need / slope
+        return self._need
+
+    def _more_derivatives(self, name, q, J):
+        if name == "platform_mean":
+            J[q] = self._rows(q, [({}, {}, None)] * 6, np.hstack((np.eye(6), np.zeros((6, len(self.lines.x) if self.lines else 0)))))
+        elif name == "tension_mean":
+            L, Y, n = self.lines, self.mean[q], len(self.lines.x)
+            d = [L.tensions(Y + 1e-30j * e, L.x + 0j).imag / 1e-30 for e in np.eye(6)] + [L.tensions(Y + 0j, L.x + 1e-30j * e).imag / 1e-30 for e in np.eye(n)]
+            J[q] = self._rows(q, [({}, {}, None)] * len(L.names), np.array(d).T)
+        elif name == "fill":
+            J[q] = -self._fill_derivatives()[2]
+        elif name == "platform_std":
+            r = self.responses[q]
+            h, y = r.platform()
+            m, s, v = r.moments_of(h)
+            seeds = np.zeros_like(m)
+            std = np.sqrt(np.maximum(m[0], 0))
+            seeds[0] = np.where(std > 1e-12, 0.5 / np.where(std > 1e-12, std, 1.0), 0.0)
+            J[q] = self._rows(q, r.adjoint(h, y, v, seeds, False))
+        else:
+            return False
+        return True
 
     def _response(self, q, *arguments):
         return FloatingResponse(self.states[q], *arguments)
@@ -220,6 +629,7 @@ class Floating(Fixed):
 
         - platform_mean, platform_std
         - tension_mean: at the fairlead of each mooring line (N)
+        - fill: filled fraction of the space for variable ballast, the same in all cases
         """
         if self._result is not None:
             return self._result
@@ -233,4 +643,6 @@ class Floating(Fixed):
         res["platform_std"] = np.array(std)
         if self.lines:
             res["tension_mean"] = np.array([self.lines.tensions(X) for X in self.mean])
+        if self.fill is not None:
+            res["fill"] = np.full(self.tower.n_cases, self.fill)
         return res

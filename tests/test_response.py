@@ -9,7 +9,7 @@ import pytest
 import rawt
 from rawt import statistics, wind
 from rawt.aero import DEG, RPM, RotorModel
-from rawt.omdao import FixedResponse, TubeMass, TowerStress
+from rawt.omdao import TurbineResponse, TubeMass, TowerStress
 from rawt.fixed import Onshore
 
 EXAMPLES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "examples")
@@ -139,7 +139,7 @@ def test_derivatives(onshore):
 def test_components():
     t = turbine([1])
     p = om.Problem(reports=False)
-    r = FixedResponse(turbine=t, outputs=("moment_del", "moment_max", "frequency"), settings=dict(n_elements=10))
+    r = TurbineResponse(turbine=t, outputs=("moment_del", "moment_max", "frequency"), settings=dict(n_elements=10))
     p.model.add_subsystem("response", r, promotes=["*"])
     p.model.add_subsystem("mass", TubeMass(turbine=t), promotes=["*"])
     p.model.add_subsystem("stress", TowerStress(tower=Onshore(t, n_elements=10).tower, probability=[0.7]), promotes=["*"])

@@ -40,6 +40,18 @@ def _step(function, *values):
     return function(*values), out
 
 
+def steps(s, gap):
+    """Positions where those closer than the gap are the same.  Files often describe a step by two positions 1 mm apart; such short elements are so stiff
+    that rounding errors spoil the slow motions of a floating platform."""
+    s = np.array(s, float)
+    for i in range(1, len(s)):
+        if s[i] - s[i - 1] < gap:
+            s[i] = s[i - 1]
+    if s[-1] < 1.0:  # the end stays
+        s[s == s[-1]] = 1.0
+    return s
+
+
 class TowerModel:
     """Finite element model with one static load case for each operating condition.
 
@@ -75,9 +87,10 @@ class TowerModel:
             raise ValueError("the pile does not reach into the soil: its tip is at {:g} m".format(pile.ends[0, 2]))
         xyz, blocks, low = [], [], []
         for m in self.members:
-            s = self._nodes(m, n_elements)
-            blocks.append(interpolation(m.s, 0.5 * (s[1:] + s[:-1])))  # from given positions to elements
-            low.append(interpolation(m.s, s[:-1]))  # at the lower end of each element, for stresses
+            given = steps(m.s, 0.02 / np.linalg.norm(m.ends[1] - m.ends[0]))
+            s = self._nodes(m, given, n_elements)
+            blocks.append(interpolation(given, 0.5 * (s[1:] + s[:-1])))  # from given positions to elements
+            low.append(interpolation(given, s[:-1]))  # at the lower end of each element, for stresses
             xyz.append(m.ends[0] + np.outer(s, m.ends[1] - m.ends[0]))
         self.joint = len(xyz[0]) - 1
         xyz = np.vstack([xyz[0]] + [x[1:] for x in xyz[1:]])
@@ -140,9 +153,9 @@ class TowerModel:
         self.free = np.flatnonzero(~self.model.fixed.ravel())
         self.set(self.given["outer"], self.given["t"])
 
-    def _nodes(self, m, n_elements):
+    def _nodes(self, m, given, n_elements):
         """Positions of the nodes along a member."""
-        s, depth = np.unique(m.s), self.turbine.site.depth
+        s, depth = np.unique(given), self.turbine.site.depth
         if m.part == "tower":
             count = lambda a, b: (b - a) * n_elements
         else:
@@ -241,15 +254,16 @@ class TowerModel:
     def frequencies(self, n=6, case=0):
         return self.model.modes(n, case=case)
 
-    def reverse(self, items):
+    def reverse(self, items, more=()):
         """Derivatives with respect to diameters, thicknesses and the 10 values of the nacelle, one after the other (see `split`): a row for each item.
 
         Items are pairs of weights of results of gradframe, and of a dictionary for effects outside of it: drag, (case, element) weights of `drag()`; by_D, derivatives with
         respect to the diameters of the elements; and by_tip, to the diameter at the tip of the pile.
+        With names of further inputs of gradframe in `more`, also a dictionary with the derivatives with respect to these.
         """
         loads = ["case{}.dist_load".format(q) for q in range(self.n_cases)]
         names = ["section", "point_mass"] + loads + (["added_mass"] if len(self.wet) else []) + (["foundation", "node_matrix"] if self.soil else [])
-        g = self.model.reverse([weights for weights, _ in items], names)
+        g = self.model.reverse([weights for weights, _ in items], names + [x for x in more if x not in names])
         D, t = self.D, self.P @ self.t
         slopes = _step(lambda D, t: tube_section(D, t, self.E, self.G, self.rho).T, D, t)[1]
         dD, dt = (np.sum(g["section"] * x.T, axis=2) for x in slopes)  # (item, element)
@@ -274,4 +288,5 @@ class TowerModel:
             k, k_z, k_phi = self._springs(self.outer[0] + 1e-30j)
             w = g["foundation"][:, self.buried, :, :2].sum(axis=3)
             outer[:, 0] += (np.sum(w * np.imag(k), axis=(1, 2)) + g["node_matrix"][:, 0, 17] * k_z.imag + g["node_matrix"][:, 0, 38] * k_phi.imag) / 1e-30
-        return np.concatenate((outer, dt @ self.P, g["point_mass"][:, 0]), axis=1)
+        rows = np.concatenate((outer, dt @ self.P, g["point_mass"][:, 0]), axis=1)
+        return (rows, {k: g[k] for k in more}) if more else rows

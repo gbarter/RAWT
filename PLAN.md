@@ -243,6 +243,8 @@ comparison with OpenFAST in wind and waves, the second order speed filter, curre
 Stage 4 has started: pyHAMS 2 has the radiation and excitation solver for deep and finite water with derivatives. It also has panel meshes of
 members with derivatives with respect to their ends and sizes. Open: removal of covered surfaces where members join, pressures on the hull,
 coupling to RAWT.
+The derivatives with respect to tower, platform, ballast and moorings are exact and agree with finite differences, and `examples/optimize_floating.py` uses them.
+Next: the panel method from pyHAMS 2 in RAWT (stage 4), and a comparison with OpenFAST in wind and waves.
 
 | Stage | Content | Result |
 |---|---|---|

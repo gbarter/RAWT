@@ -31,6 +31,7 @@ class Fixed:
     """
 
     supports = ("onshore", "monopile")
+    n_frequencies = 4
 
     def __init__(self, turbine, damping=0.01, slope=4.0, duration=600.0, n_elements=20, frequencies=None, n_azimuth=36, tower_shadow=True, multiples=3,
                  periodic=True):
@@ -128,7 +129,7 @@ class Fixed:
             out["moment_max"].append(np.abs(mean) + std * statistics.peak_factor(m, self.duration).reshape(-1, 2))
             out["motion_std"].append(np.sqrt(np.maximum(mm[0], 0)))
             out["acceleration_max"].append((np.sqrt(np.maximum(mm[0], 0)) * statistics.peak_factor(mm, self.duration))[2:4])
-            out["frequency"].append(r.frequencies[:4])
+            out["frequency"].append(r.frequencies[: self.n_frequencies])
         res = {k: np.array(x) for k, x in out.items()}
         res["operation"] = self.operations
         self.responses = [p[0] for p in self._parts]
@@ -138,26 +139,24 @@ class Fixed:
     def derivatives(self, of=("moment_del", "moment_max", "motion_std"), cases=None):
         """Derivatives {(of, input): array (case, ..., input)} of results of `run`, with the inputs of `design`."""
         res, T = self.run(), self.tower
-        size = 2 * len(T.outer) + 10
-        J = {o: np.zeros(res[o].shape + (size,)) for o in of}
+        J = {o: np.zeros(res[o].shape + (self._size(),)) for o in of}
         for q in range(len(self.operations)) if cases is None else cases:
             r, (h, y, v, m), (hm, ym, vm, mm) = self._parts[q]
-            random = any(o not in ("moment_mean", "frequency") for o in of)
-            water = r.water_drag_derivatives() if len(T.wet) and random else None
-
             for o in of:
                 kind = o.split("_")[-1]
                 if o == "moment_mean":
                     w = np.zeros((2 * T.n, T.n, 6))
                     e = np.arange(T.n)
                     w[2 * e, e, 4], w[2 * e + 1, e, 5] = 1.0, -1.0
-                    J[o][q] = T.reverse([({"case{}.section_forces".format(q): x}, {}) for x in w]).reshape(J[o][q].shape)
+                    J[o][q] = self._rows(q, [({"case{}.section_forces".format(q): x}, {}, None) for x in w]).reshape(J[o][q].shape)
                 elif o == "frequency":
                     items = []
-                    for i, f in enumerate(r.frequencies[:4]):
+                    for i, f in enumerate(res["frequency"][q]):
                         W = np.outer(r.Phi[:, i], r.Phi[:, i]) / (8 * np.pi**2 * f)
-                        items.append(({"case{}.stiffness".format(q): W, "case{}.mass_matrix".format(q): -W * (2 * np.pi * f) ** 2}, {}))
-                    J[o][q] = T.reverse(items)
+                        items.append(({"case{}.stiffness".format(q): W, "case{}.mass_matrix".format(q): -W * (2 * np.pi * f) ** 2}, {}, None))
+                    J[o][q] = self._rows(q, items)
+                elif self._more_derivatives(o, q, J[o]):
+                    pass
                 else:
                     moment = o.startswith("moment")
                     parts, M = ((h, y, v), m) if moment else ((hm, ym, vm), mm)
@@ -181,11 +180,30 @@ class Fixed:
                     items = r.adjoint(*parts, seeds, moment)
                     if o == "moment_max":
                         items = self._with_mean(items, q, mean)
-                    x, by_water = r.reverse(items)
-                    if water is not None:
-                        x = x + by_water @ water
+                    x = self._rows(q, items)
                     J[o][q] = (x[2:4] if o == "acceleration_max" else x).reshape(J[o][q].shape)
-        return {(o, i): x for o in of for i, x in T.split(J[o]).items()}
+        return {(o, i): x for o in of for i, x in self._split(J[o]).items()}
+
+    def _size(self):
+        """Number of values of the design."""
+        return 2 * len(self.tower.outer) + 10
+
+    def _split(self, x):
+        return self.tower.split(x)
+
+    def _more_derivatives(self, name, q, J):
+        """Set the derivatives of a result that only a class that builds on this one has.  Returns if that was done."""
+        return False
+
+    def _rows(self, q, items):
+        """Derivatives with respect to the design for items as those of `Response.adjoint`."""
+        r = self.responses[q]
+        x, water = r.reverse(items)
+        if len(self.tower.wet) and np.any(water):
+            if not hasattr(r, "_by_design"):
+                r._by_design = r.water_drag_derivatives()
+            x = x + water @ r._by_design
+        return x
 
     def _with_mean(self, items, q, sign):
         """Add the size of the mean moments to the results of `Response.adjoint`."""

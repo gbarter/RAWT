@@ -386,7 +386,7 @@ class Response:
         design, water, items = [], [], iter(items)
         while part := list(itertools.islice(items, together)):  # not all at once, because the weights take much memory
             design.append(self.tower.reverse([x[:2] for x in part]))
-            water += [x[2].ravel() for x in part]
+            water += [np.zeros(3 * len(self.tower.wet)) if x[2] is None else x[2].ravel() for x in part]
         return np.concatenate(design), np.array(water)
 
     def water_drag_derivatives(self):

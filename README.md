@@ -58,8 +58,17 @@ r["moment_del"][0, 0]                                     # at the foot of the t
 A rigid platform carries the flexible tower. Included: the mean position on elastic catenary moorings with large offsets, hydrostatics, strip theory with the pressure on the
 ends of the members, and for circular members the correction of MacCamy and Fuchs; drag linearized with the motion caused by all waves and wind; and the feedback of the nacelle
 motion to the pitch angle. Ballast without a density is sea water that keeps the platform at its draft.
-Not included yet: derivatives, the panel method, second order wave loads, dynamics of the mooring lines, lines with several segments, flexible platforms and currents.
+Not included yet: the panel method, second order wave loads, dynamics of the mooring lines, lines with several segments, flexible platforms and currents.
 Loads in waves are those of the platform at the draft of the input, so check that the mean heave is small.
+
+```python
+a.design                                                  # tower, members of the platform (ends, outer, t, ballast) and moorings, by name
+J = a.derivatives(["moment_del", "platform_std"])         # exact, including the change of the mean position, the drag and the variable ballast
+J["platform_std", "outer_column1_outer"]                  # (case, motion, value of the input)
+```
+
+`examples/optimize_floating.py` moves and resizes the outer columns of the VolturnUS-S together with the walls of the tower, for the lowest mass of steel.
+Two natural frequencies that are almost the same, such as surge and sway, have derivatives that change suddenly: use their sum or limits on both.
 
 ## Input
 

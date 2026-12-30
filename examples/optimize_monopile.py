@@ -9,7 +9,7 @@ import numpy as np
 import openmdao.api as om
 
 import rawt
-from rawt.omdao import FixedResponse, TowerStress, TubeMass
+from rawt.omdao import TurbineResponse, TowerStress, TubeMass
 
 SLOPE = 5.0  # of the S-N curve for more than 1e6 cycles
 YEARS = 25.0
@@ -30,7 +30,7 @@ def problem(n_elements=8, n_azimuth=24):
     m.add_subsystem("mass", TubeMass(turbine=turbine), promotes=["*"])
     m.add_subsystem("pile", TubeMass(turbine=turbine, part="monopile"), promotes=["*"])
     m.add_subsystem("total", om.ExecComp("total_mass = tower_mass + pile_mass", units="kg"), promotes=["*"])
-    response = FixedResponse(turbine=turbine, outputs=("moment_del", "moment_max", "frequency"), settings=settings)
+    response = TurbineResponse(turbine=turbine, outputs=("moment_del", "moment_max", "frequency"), settings=settings)
     m.add_subsystem("response", response, promotes=["*"])
     model = rawt.fixed.Monopile(turbine, **settings).tower
     m.add_subsystem("stress", TowerStress(tower=model, probability=[0.5, 0.35, 0.1, 0.05], slope=SLOPE), promotes=["*"])
