@@ -1,0 +1,7 @@
+# Site and load cases for the IEA 15 MW turbine on its monopile
+site: {depth: 30.0, shear: 0.12, soil_shear_modulus: 140.0e+6, soil_poisson: 0.4}
+frequencies: {min: 0.002, max: 0.5}  # Hz
+cases:
+  - {wind_speed: 10.0, turbulence: B, waves: {height: 1.5, period: 7.5}}
+  - {wind_speed: 47.5, turbulence: 0.11, status: parked, waves: {height: 9.0, period: 13.5, heading: 30.0}}
+monopile: {Cd: 0.8, Ca: 1.0}

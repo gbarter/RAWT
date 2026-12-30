@@ -1,0 +1,25 @@
+[build-system]
+build-backend = "hatchling.build"
+requires = ["hatchling"]
+
+[project]
+name = "rawt"
+version = "0.1.0.dev0"
+description = "Response amplitudes for wind turbines: frequency domain analysis of onshore, monopile and floating turbines with exact derivatives"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+dependencies = ["numpy", "scipy", "pyyaml", "openmdao"]
+
+# gradframe and CCBlade 2 are not on PyPI yet: install them from their repositories
+
+[project.optional-dependencies]
+floating = ["moorpy>=1.3.0"]
+test = ["pytest"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["rawt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
