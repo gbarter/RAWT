@@ -1,13 +1,15 @@
 # Defects found in RAFT
 
 Found while RAWT was planned and written. All line numbers are those of `main` at 5c25b16 (2026-12-18), unless `dev` is named. The
-fixes are in three branches of the RAFT repository, each with tests that fail without them:
+fixes are in branches of the RAFT and pyHAMS repositories, each with tests that fail without them:
 
 | Branch | Base | Defects |
 |---|---|---|
 | `bug-fixes` | `main` | 3 to 10 |
 | `blade-stations` | `bug-fixes` | 2 |
 | `flexible-rotor-excitation` | `dev` | 1 |
+| `rectangular-mesh` | `main` | 11 |
+| `water-depth` (pyHAMS) | `main` | 12 |
 
 | # | Title | Affects |
 |---|---|---|
@@ -22,6 +24,8 @@ fixes are in three branches of the RAFT repository, each with tests that fail wi
 | 8 | Wave excitation ignores the water density and gravity of the site | Sites with other values than the defaults |
 | 9 | Motion output uses the wrong degrees of freedom | Flexible models whose platform node is not node 0 |
 | 10 | `breakpoint()` left in the airfoil interpolation | Blades whose thickness does not fall steadily |
+| 11 | Panel meshes of rectangular members are wrong | Rectangular members with the panel method |
+| 12 | Panel method results are always for deep water (pyHAMS) | Long waves, most of all in shallow water |
 
 ---
 
@@ -136,14 +140,14 @@ lines after it call `np.interp` with arrays of several dimensions, which fails.
 
 **Fix:** interpolate along the span with `PchipInterpolator(station_position, ...)(grid)`.
 
-## 11. Panels of rectangular members face in different directions
+## 11. Panel meshes of rectangular members are wrong
 
-`meshRectangularMember` (`member2pnl.py`) does not give all faces of a member the same orientation. The area vectors of a closed
-body add up to zero, but for one pontoon of the VolturnUS-S (`potModMaster: 2`, no other change) they add up to thousands of m².
-Added mass, damping and excitation from the panel method are then wrong. The long-wave heave force, for example, should be the area of the
-water plane, 447 m² times ρg. HAMS gives 3,200 m². Circular members are meshed correctly.
+`meshRectangularMember` (`member2pnl.py`) does not give all faces of a member the same orientation, and writes each panel on the sides several
+times. `meshRectangularMemberForGDF` has the same defects, and rotates and shifts the nodes twice. Results of the panel method are then wrong. For
+the VolturnUS-S with `potModMaster: 2`, the long-wave heave force should be the area of the water plane, about 430 m² times ρg, but HAMS gives
+3,200 m². Circular members are meshed correctly.
 
-**Fix:** order the corners of every face counterclockwise as seen from the water, and test that the area vectors add up to zero.
+**Fix:** corners counterclockwise as seen from outside, and each panel once. Pull request NLRWindSystems/RAFT#111.
 
 ## 12. Panel method results are always for deep water (pyHAMS)
 
@@ -158,4 +162,5 @@ for deep water. Checked by running both signs:
 | Columns of the VolturnUS-S in 200 m, 0.02 Hz | 41% |
 | The same, 0.05 Hz | 2% |
 
-**Fix:** write the depth as a positive number. pyHAMS 2 does.
+**Fix:** write the depth as a positive number, and use the formulas for deep water at frequencies where the seabed does not matter, because HAMS's
+formulas for finite depth lose accuracy there and overflow. Pull request NLRWindSystems/pyHAMS#22. pyHAMS 2 respects the depth.
