@@ -67,7 +67,7 @@ def test_reading_and_directions(tmp_path):
     np.testing.assert_allclose(r.omega, q.omega, rtol=1e-6)
     np.testing.assert_allclose(r.table, q.table, atol=1e-6 * abs(q.table).max())
     waves = [Waves(3.0, 9.0), Waves(1.0, 12.0)]
-    np.testing.assert_allclose(SeaForces(q, waves).mean, q.mean(waves[0]) + q.mean(waves[1]))
+    np.testing.assert_allclose(SeaForces([q, q], waves).mean, q.mean(waves[0]) + q.mean(waves[1]))
     with pytest.raises(ValueError, match="heading"):
         q.mean(Waves(3.0, 9.0, heading=30.0))
     with pytest.raises(ValueError, match="shape"):

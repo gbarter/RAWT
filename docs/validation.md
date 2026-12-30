@@ -161,18 +161,21 @@ What the comparison showed:
 
 ### Slow wave forces of second order
 
-Waves of 6 m and 10 s without wind, with the difference frequencies of second order in both codes, from the WAMIT table of the reference turbine (`slow_forces`):
+Waves of 6 m and 10 s without wind, with the difference frequencies of second order in both codes. RAWT has them from the WAMIT table that OpenFAST used, or computes them
+(`slow_forces=True`) without any data from WAMIT. `tests/test_floating.py` checks these numbers.
 
-| Result | OpenFAST | RAWT, first order only | RAWT, with slow forces |
-|---|---|---|---|
-| mean surge (m) | 2.28 | 0.4 | 2.35 |
-| surge, std. (m) | 1.28 | 0.47 | 1.22 |
-| heave, std. (m) | 0.52 | 0.49 | 0.63 |
-| pitch, std. (deg) | 0.62 | 0.34 | 0.61 |
-| fore-aft moment at the foot of the tower, std. (MNm) | 72 | 69 | 74 |
-| fore-aft fatigue (MNm) | 139 | 137 | 143 |
+| Result | OpenFAST | RAWT, first order only | RAWT, table of WAMIT | RAWT, computed |
+|---|---|---|---|---|
+| mean surge (m) | 2.28 | 0.43 | 2.35 | 2.16 |
+| surge, std. (m) | 1.28 | 0.47 | 1.22 | 1.16 |
+| heave, std. (m) | 0.52 | 0.49 | 0.63 | 0.61 |
+| pitch, std. (deg) | 0.62 | 0.34 | 0.61 | 0.60 |
+| fore-aft moment at the foot of the tower, std. (MNm) | 72 | 69 | 74 | 74 |
+| fore-aft fatigue (MNm) | 139 | 137 | 143 | 143 |
 
 - Slow forces decide the surge, the mean offset and the pitch in high waves, and hardly change the fatigue of the tower.
-- Newman's approximation, which only needs the mean drift, is good for surge (1.22 m) but not for the slow pitch: 0.37 degrees in all, as if there were no slow moment.
+- Newman's approximation alone, which only needs the mean drift, is good for surge (1.22 m) but not for pitch: 0.37 degrees, almost as without slow forces.
+- Slender-body theory alone misses most of the drift in surge, which comes from scattered waves. With the added mass of the input its slow pitch is 0.30 instead of 0.48 degrees; with that of
+  the panel method it is 0.48 to 0.49. So RAWT combines both: strips scaled to the panels, and the drift in surge and sway from the waves far away.
 - Heave is larger because the vertical drag of RAWT's input is about half of that in the OpenFAST model.
 - The largest values are those of a normal distribution. Slow drift has a longer tail, so extreme offsets are too low.

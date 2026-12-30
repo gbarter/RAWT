@@ -243,7 +243,7 @@ needs_panels = pytest.mark.skipif(not has_panels(), reason="needs pyHAMS 2")
 PANELS = dict(panels=["center", "outer", "pontoon"], panel_settings=dict(panel=7.0, omega=[0.1, 0.3, 0.45, 0.6, 0.75, 0.9, 1.1, 1.4, 1.8]))
 
 
-@pytest.fixture(scope="module", params=["OC3spar", "VolturnUS-S", "variable ballast", "table", pytest.param("panels", marks=needs_panels)])
+@pytest.fixture(scope="module", params=["OC3spar", "VolturnUS-S", "variable ballast", "table", pytest.param("panels", marks=needs_panels), pytest.param("slow", marks=needs_panels)])
 def analysis(request):
     if request.param == "OC3spar":
         t = turbine("OC3spar")
@@ -255,7 +255,7 @@ def analysis(request):
             elif m.name.startswith("pontoon"):
                 m.ballast = [(0.0, 0.9, None if request.param == "variable ballast" else 1025.0)] if m.name != "pontoon1" else [(0.0, 0.8, 1025.0)]
     t.cases = [Case(16.0, turbulence="B", waves=[Waves(6.0, 10.0, heading=20.0), Waves(2.0, 14.0, heading=-50.0)])]
-    more = PANELS if request.param == "panels" else {}
+    more = PANELS if request.param == "panels" else dict(PANELS, slow_forces=True) if request.param == "slow" else {}
     if request.param == "table":  # of slow forces, with yaw and sway
         w = np.linspace(0.3, 1.8, 6)
         T = np.exp(-((w[:, None] - w) ** 2) + 0.5j * (w[:, None] - w))[:, :, None, None] * [[1e5, 2e4, 5e4, 1e5, 1e6, 3e5], [5e4, -8e4, 5e4, 2e6, 1e6, 1e5]]
@@ -419,3 +419,33 @@ def test_slow_forces_against_openfast():
     np.testing.assert_allclose(mean, 1, atol=0.06)
     np.testing.assert_allclose(std, [1, 1.2, 1], atol=0.07)  # RAWT has less drag in heave
     np.testing.assert_allclose(moment, 1, atol=0.08)
+
+
+@needs_panels
+def test_computed_slow_forces():
+    """From slender-body theory and the waves far away, against the table of WAMIT and against OpenFAST."""
+    a, data = as_in_openfast(["0"], panels=True, slow_forces=True)
+    mean, std, moment = compare_slow(a, data)
+    np.testing.assert_allclose(mean, 1, atol=0.08)
+    np.testing.assert_allclose(std, [0.91, 1.17, 0.98], atol=0.04)
+    np.testing.assert_allclose(moment, 1, atol=0.08)
+    own, table, wave = a.states[0]["slow"], wamit(), a.turbine.cases[0].waves[0]
+    assert own.mean[0] == pytest.approx(table.mean(wave)[0], rel=0.1)
+    f = np.array([0.01, 0.035])  # surge, and pitch
+    S, reference = own.spectrum(f), table.spectrum(f, wave)
+    np.testing.assert_allclose(np.sqrt(S[0, 0, 0].real / reference[0, 0, 0].real), 1, atol=0.1)
+    np.testing.assert_allclose(np.sqrt(S[1, 4, 4].real / reference[1, 4, 4].real), 1, atol=0.1)
+
+
+@needs_panels
+def test_direction_of_slow_forces():
+    t = turbine("OC3spar", center_spar=1793.4)
+    t.cases = [Case(0.01, status="parked", waves=[Waves(6.0, 10.0, heading=x)]) for x in (0.0, 90.0)] + [Case(0.01, status="parked")]
+    options = dict(COARSE, panels=True, panel_settings=dict(panel=5.0, omega=PANELS["panel_settings"]["omega"]))
+    a = Floating(t, slow_forces=True, **options)
+    x, y = (a.states[q]["slow"].forces[0].table[:, :, 0] for q in (0, 1))
+    assert a.states[2]["slow"] is None
+    np.testing.assert_allclose(x, np.conj(np.swapaxes(x, 0, 1)), atol=1e-9 * abs(x).max())
+    np.testing.assert_allclose(y[..., [1, 2, 3]], x[..., [0, 2, 4]] * [1, 1, -1], atol=0.03 * abs(x).max((0, 1))[[0, 2, 4]].max())
+    with pytest.raises(ValueError, match="panels=True"):
+        Floating(t, slow_forces=True, **COARSE)

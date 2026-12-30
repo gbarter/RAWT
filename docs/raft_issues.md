@@ -185,3 +185,17 @@ members and ballast, the water plane and the panel mesh without intersections ta
 Related: the added mass of the ends of rectangular members has no absolute value (`calcHydroConstants`), so that the two ends cancel each other; circular members have one.
 
 **Fix:** the first size is normal to p1 in all places, so that the design files stay as they are. Pull request NLRWindSystems/RAFT#113. RAWT reads the sizes this way.
+
+## 15. Conjugate of the transverse end force in the quadratic transfer functions
+
+`f_transv` (`raft_member.py`, the force on ends by the transverse and axial velocities) is `conj(u1) v2 + u2 conj(v1)`. All other terms have the first wave plain and the second one
+conjugate, `u1 conj(v2) + conj(u2) v1`. The mean drift is the same, but this part of the slow forces has the wrong phase.
+
+**Fix:** exchange the conjugates. Not reported yet.
+
+## 16. The pressure of the undisturbed waves on ends is missing at second order
+
+The terms for the ends of members have the velocity across them relative to the body, but not the pressure -ρ/2 |u|² of the undisturbed waves, which belongs to the Froude-Krylov force. For
+the VolturnUS-S, slender-body theory with this term gives a standard deviation of the slow pitch of 0.48 degrees, like WAMIT, and 0.52 degrees without it.
+
+**Fix:** add the term. Not reported yet.

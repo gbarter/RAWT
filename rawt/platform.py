@@ -364,6 +364,30 @@ class Platform:
         self.strips = Strips(**Strips.unpack(np.concatenate([y[62:].reshape(-1, width) for y in out])))
         self._jacobians = None
 
+    def _water_line(self, i, x):
+        """Position of the water line on the axis of a member (3), and mass per height of the displaced water and of the added mass across the member, (3, 3) each."""
+        a = self.members[i]
+        start, q, p1, p2, L, outer, *_ = a._read(x)
+        s = -start[2] / (L * q[2])
+        size, Ca = a._at(a.crossing, s, outer, a.member.Ca)
+        m = self.site.rho_water * section(size, a.member.circular)[0] / (q[2] if q[2].real > 0 else -q[2])
+        T1, T2 = np.outer(p1, p1), np.outer(p2, p2)
+        return np.concatenate((start + s * L * q, (m * (T1 + T2)).ravel(), (m * (Ca[0] * T1 + Ca[1] * T2)).ravel()))
+
+    def water_lines(self):
+        """Values of `_water_line` for all members that cross the water surface: (members, 21)."""
+        return np.array([self._water_line(i, self.x[at]) for i, at in enumerate(self.slices) if self.members[i].crossing is not None]).reshape(-1, 21)
+
+    def reverse_water_lines(self, weights):
+        """Derivatives with respect to the design for weights (count, members, 21) of the water lines."""
+        out, k = np.zeros((len(weights), len(self.x))), 0
+        for i, at in enumerate(self.slices):
+            if self.members[i].crossing is not None:
+                x = self.x[at]
+                out[:, at] = weights[:, k] @ np.array([self._water_line(i, x + 1j * STEP * e).imag / STEP for e in np.eye(len(x))]).T
+                k += 1
+        return out
+
     def _jacobian(self):
         if self._jacobians is None:
             self._jacobians = []

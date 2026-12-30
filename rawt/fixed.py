@@ -32,6 +32,7 @@ class Fixed:
 
     supports = ("onshore", "monopile")
     n_frequencies = 4
+    copies = 1  # of each load case in the tower model, for other mean loads
 
     def __init__(self, turbine, damping=0.01, slope=4.0, duration=600.0, n_elements=20, frequencies=None, n_azimuth=36, tower_shadow=True, multiples=3,
                  periodic=True):
@@ -51,7 +52,7 @@ class Fixed:
         self.operations = [self.rotor.operation(c.wind_speed, c.status) for c in turbine.cases]
         self.hub_loads = [self.rotor.hub_loads(op) for op in self.operations]
         self.sigma = [wind.deviation(c.wind_speed, c.turbulence) for c in turbine.cases]
-        self.tower = TowerModel(turbine, [h.mean for h in self.hub_loads], [c.wind_speed for c in turbine.cases], n_elements)
+        self.tower = TowerModel(turbine, [h.mean for h in self.hub_loads] * self.copies, [c.wind_speed for c in turbine.cases] * self.copies, n_elements)
         self._spectra = {}
         self._result = None
         self._attach()
@@ -64,7 +65,7 @@ class Fixed:
         """Heights (m) of the sections for bending moments."""
         return self.tower.z[:-1]
 
-    def _case(self, q):
+    def _case(self, q, copy=0):
         op, h = self.operations[q], self.hub_loads[q]
 
         def spectrum(f):  # does not depend on the tower
@@ -74,7 +75,8 @@ class Fixed:
 
         turns = op.Omega / 60 * self.turbine.rotor.n_blades * np.arange(1, len(h.harmonics) + 1)
         lines = h.harmonics if self.periodic else np.zeros_like(h.harmonics)
-        return self._response(q, self.tower, q, lambda w: RotorDynamics(self.turbine, h, self.tower.hub, w), self.f, spectrum if self.sigma[q] > 0 else None,
+        number = q + copy * len(self.operations)
+        return self._response(number, self.tower, number, lambda w: RotorDynamics(self.turbine, h, self.tower.hub, w), self.f, spectrum if self.sigma[q] > 0 else None,
                         (lines, turns), self.sigma[q], self.damping, self.turbine.cases[q].waves if self.turbine.site.depth else ())
 
     def _response(self, q, *arguments):
@@ -139,7 +141,7 @@ class Fixed:
     def derivatives(self, of=("moment_del", "moment_max", "motion_std"), cases=None):
         """Derivatives {(of, input): array (case, ..., input)} of results of `run`, with the inputs of `design`."""
         res, T = self.run(), self.tower
-        J = {o: np.zeros(res[o].shape + (self._size(),)) for o in of}
+        J = {o: np.zeros(res[o].shape + (self._size() + self._later(),)) for o in of}
         for q in range(len(self.operations)) if cases is None else cases:
             r, (h, y, v, m), (hm, ym, vm, mm) = self._parts[q]
             for o in of:
@@ -182,11 +184,19 @@ class Fixed:
                         items = self._with_mean(items, q, mean)
                     x = self._rows(q, items)
                     J[o][q] = (x[2:4] if o == "acceleration_max" else x).reshape(J[o][q].shape)
+        J = self._finish(J)
         return {(o, i): x for o in of for i, x in self._split(J[o]).items()}
 
     def _size(self):
         """Number of values of the design."""
         return 2 * len(self.tower.outer) + 10
+
+    def _later(self):
+        """Number of further columns of the derivatives, which `_finish` turns into derivatives with respect to the design, for all results at once."""
+        return 0
+
+    def _finish(self, J):
+        return J
 
     def _split(self, x):
         return self.tower.split(x)

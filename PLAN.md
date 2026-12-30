@@ -245,8 +245,9 @@ Stage 4 is written: pyHAMS 2 has the radiation and excitation solver for deep an
 uses it. Open: pressures on the hull.
 Strip theory stays the default: it needs no further package, takes a fraction of the time, and is good for spars and for the slow motions in wind. Platforms with large pontoons or
 closely spaced columns, and any optimization of the shape of the hull, should use the panel method.
-Stage 5 has begun: tables of slow second-order wave forces from WAMIT can be read (`slow_forces`), and agree with OpenFAST. Next: compute them, from slender-body theory with the added mass
-of the panels and the drift from the waves far away (pyHAMS 2).
+Stage 5 has begun. Slow second-order wave forces are written: from a table of WAMIT, or computed by `rawt.slender` from slender-body theory with the added mass of the panel method and the drift
+of the waves far away, with derivatives. Both agree with OpenFAST (`docs/validation.md`). Left out: pairs of waves from different directions, the long tail of the distribution of slow drift, and
+forces at the sum of frequencies.
 
 | Stage | Content | Result |
 |---|---|---|

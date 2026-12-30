@@ -63,7 +63,9 @@ Strip theory is the default. With `Floating(turbine, panels=True)` the loads on 
 coefficients of added mass, and derivatives work the same way. `panels=["outer_column"]` does so for some members only.
 Strips are enough for spars, for the slow motions in wind and for early design. Use panels for platforms with large pontoons, where strips miss the period of heave, the pitch and the
 tower loads in waves (see `docs/validation.md`), and to optimize the shape of a hull.
-`slow_forces="platform.12d"` adds the mean drift and the slow forces of second order from a table of WAMIT, which decide the surge in high waves.
+In high waves the mean drift and the slow forces of second order decide the surge. `Floating(turbine, panels=True, slow_forces=True)` computes them, with derivatives, and
+`slow_forces="platform.12d"` reads them from a table of WAMIT. For the VolturnUS-S one load case takes 1.5 s with strips, 4 s with panels and 5.5 s with slow forces; the derivatives of 46
+results with respect to the whole design take 4, 22 and 33 s.
 Not included yet: dynamics of the mooring lines, lines with several segments, flexible platforms and currents.
 Loads in waves are those of the platform at the draft of the input, so check that the mean heave is small.
 

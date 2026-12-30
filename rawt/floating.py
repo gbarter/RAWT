@@ -16,6 +16,7 @@ from .mooring import MooringLines, rotation
 from .panels import PanelMethod
 from .platform import Platform, PlatformMember, Strips, buoyancy_stiffness, cross_matrix_of, point_mass
 from .response import Response
+from .slender import FIELDS, SlenderForces
 
 DEG = np.pi / 180
 EPS = np.zeros((3, 3, 3))  # EPS[i, a, d] v_a r_d is the cross product of v and r
@@ -220,8 +221,12 @@ class FloatingResponse(Response):
         P = self._prepare()["P"]
         return P @ (motion @ np.swapaxes(P, 1, 2) + np.swapaxes(sums, 0, 1))
 
-    def adjoint(self, h, y, v, seeds, bending):
-        """As `Response.adjoint`.  The last item is a dictionary with weights of the change of the mooring stiffness at the origin, and of the strips."""
+    def adjoint(self, h, y, v, seeds, bending, motions=None):
+        """As `Response.adjoint`.  The last item is a dictionary with weights of the change of the mooring stiffness at the origin, of the strips, of the panel
+        method, and of the tables of slow forces if they change with the design.
+
+        motions: (count, w, 6, wave), weights of the motions of the origin by the waves, instead of all other arguments
+        """
         T, w, name = self.tower, self.w, "case{}.".format(self.case)
         z = self._prepare()
         strips, a, half = self.state["strips"], self.state["strips"].axes, self.state["strips"].drag
@@ -229,8 +234,9 @@ class FloatingResponse(Response):
         first, iw = self.first, 1j * w
         P, b = z["P"], self.drag_factors
         cross = np.sqrt(half[:, 0] * half[:, 1])
-        q = 2 * self.weight[:, None] * (self.f[:, None] ** np.array(statistics.ORDERS) @ seeds)
-        x = np.einsum("wml,wol->wom", self.Y, v, optimize=True)
+        if motions is None:
+            q = 2 * self.weight[:, None] * (self.f[:, None] ** np.array(statistics.ORDERS) @ seeds)
+            x = np.einsum("wml,wol->wom", self.Y, v, optimize=True)
         e, row = self._rows()
         to = self.Phi_I[self.foot].T @ self.To.T  # modes -> motion of the origin
         share_x, share_y = self._share[:, :, T.dry]
@@ -246,11 +252,16 @@ class FloatingResponse(Response):
                 out = out + np.concatenate((t.real, t.imag)).T @ x
             return out.reshape(6, n, -1) if J else np.zeros((6, n, 25))[:, :, columns]
 
-        for o in range(h.shape[1]):
-            if not np.any(seeds[:, o]):
+        for o in range(h.shape[1] if motions is None else len(motions)):
+            if not np.any(seeds[:, o] if motions is None else motions[o]):
                 yield {}, {}, None
                 continue
-            Ys, Xs, Vs = (q[:, o, None] * y[:, o])[:, None], x[:, o][:, None], v[:, o][:, None]
+            if motions is None:
+                Ys, Xs, Vs = (q[:, o, None] * y[:, o])[:, None], x[:, o][:, None], v[:, o][:, None]
+            else:
+                Vs = np.zeros((len(w), 6, first + J), complex)
+                Vs[:, :, first:] = motions[o]
+                Ys, Xs = z["y"], np.swapaxes(self.Y[:, :, first:] @ np.swapaxes(motions[o], 1, 2), 1, 2)
             # weights of the linearized drag b of each strip
             Yo, Xo = Ys @ to, Xs @ to
             D = np.einsum("w,wra,wrb->ab", -iw, Yo, Xo).real
@@ -267,7 +278,7 @@ class FloatingResponse(Response):
             P6 = np.einsum("nia,nij,njb->ab", P, Lg, P)
             scale = (2 * self.weight * w**2)[:, None, None]
             X6 = scale * (z["wind_motion"] @ P6)
-            V6 = np.zeros((len(w), 6, h.shape[2]), complex)
+            V6 = np.zeros((len(w), 6, first + J), complex)
             V6[:, :, :first] = np.swapaxes(scale * (z["wind_load"] @ P6), 1, 2)
             for j in range(J):
                 V6[:, :, first + j] = (-2 * iw * self.weight * z["S"][j])[:, None] * np.einsum("nia,nij,wnj->wa", P, Lg, z["V"][j].conj(), optimize=True)
@@ -319,6 +330,8 @@ class FloatingResponse(Response):
                 for j, k in enumerate(self._heading):
                     force[:, k] += by_x.T @ np.einsum("wra,wr->wa", Yo, Vs[:, :, first + j])
                 more["panels"] = mass, np.tensordot(by_b.T, w[:, None, None] * pair.imag, 1), force
+            if self.n_slow and self.state["slow"].sources:
+                more["tables"] = self.state["slow"].reverse_spectrum(self.f, 0.5 * q[:, o], h[:, o, first - 6:first])
             yield weights, dict(drag=g * T.length), more
 
 
@@ -341,9 +354,10 @@ class Floating(Fixed):
         input, or all if none has it; or the first letters of their names.  By default only strips are used
     panel_settings : dict
         arguments of `rawt.panels.PanelMethod`: panel, omega
-    slow_forces : str or rawt.drift.SlowForces
-        forces of second order by the differences of the frequencies of waves: a file in the format of WAMIT (.12d, .10d) made for this platform, or a table.
-        They do not change with the design
+    slow_forces : bool, str or rawt.drift.SlowForces
+        forces of second order by the differences of the frequencies of waves.  True: from `rawt.slender` and the panel method, which must have all members in
+        the water; the motions in them are those around the mean position without drift.  Or a file in the format of WAMIT (.12d, .10d) made for this platform,
+        or a table, which do not change with the design
 
     Ballast without a density is sea water, of the amount that keeps the platform at its draft: `fill` is the filled fraction of its space.
     """
@@ -352,7 +366,8 @@ class Floating(Fixed):
     n_frequencies = 8  # six of the platform, and two of the tower
 
     def __init__(self, turbine, damping=0.01, frequencies=None, spacing=2.5, panels=False, panel_settings=None, slow_forces=None, **options):
-        self._slow, self._seas = slow_forces, None
+        self._slow, self._seas = None if slow_forces is False else slow_forces, None
+        self.copies = 2 if self._slow is True else 1  # the second one without drift
         self.spacing, self._panel_names, self._panel_settings = spacing, panels, panel_settings or {}
         damping = damping if np.ndim(damping) else [(0.07, 0.0), (0.15, damping)]
         if frequencies is None:
@@ -371,7 +386,13 @@ class Floating(Fixed):
         which = self._panel_members()
         self.platform = Platform(t, self.spacing, self.members, only_drag=which)
         headings = [w.heading for c in t.cases for w in c.waves]
-        self.panels = PanelMethod(self.platform, which, headings, **self._panel_settings) if which else None
+        settings = self._panel_settings
+        if self._slow is True:
+            if set(which) != {i for i, m in enumerate(self.members) if m.ends[:, 2].min() < 0}:
+                raise ValueError("slow_forces=True needs panels=True, for all members in the water")
+            self.body = Platform(t, self.spacing, self.members, check=False)  # with all loads on the strips
+            settings = dict(far=32) | settings
+        self.panels = PanelMethod(self.platform, which, headings, **settings) if which else None
         self.tower.more_interface = np.arange(2, 6)  # together with x and y, all motions of the foot
         self.diffraction = np.concatenate([np.full(n, m.member.diffraction and m.member.circular) for n, m in zip(self.platform.counts, self.platform.members)])
         self.balance()
@@ -386,8 +407,37 @@ class Floating(Fixed):
                 site = self.turbine.site
                 self._slow = SlowForces.read(self._slow, site.rho_water, site.gravity)
         if q not in self._seas:
-            self._seas[q] = SeaForces(self._slow, self.turbine.cases[q].waves)
+            waves = self.turbine.cases[q].waves
+            self._seas[q] = SeaForces([self._slow] * len(waves), waves)
         return self._seas[q]
+
+    def _slender_forces(self, q):
+        """The slow forces in a load case, from the response without drift."""
+        waves, P, site = self.turbine.cases[q].waves, self.panels, self.turbine.site
+        r = self._base[q] = self._case(q, copy=1)
+        number = self.tower.n_cases // 2 + q
+        self._rigid = np.zeros((6 * (self.tower.n + 1), 6))  # motion of the nodes from that of the origin
+        for i, x in enumerate(self.tower.model.get("xyz")):
+            self._rigid[6 * i:6 * i + 6] = np.block([[np.eye(3), -cross_matrix(x)], [np.zeros((3, 3)), np.eye(3)]])
+        mass = self._rigid.T @ self.tower.model.matrices(number).mass_matrix @ self._rigid - self.platform.added_mass - P.added_mass[0]
+        n = len(self.f)
+        self._sample = np.array([np.interp(P.omega, 2 * np.pi * self.f, e) for e in np.eye(n)]).T
+        motions = np.tensordot(self._sample, r.platform()[0][:n, :, r.first:], 1)
+        k = sea.wave_number(P.omega, site.depth, site.gravity)
+        x = 2 * k * site.depth
+        factor = 0.25 * site.rho_water * site.gravity * (1 + x / np.sinh(np.minimum(x, 700.0))) / k
+        sources = []
+        for j, wave in enumerate(waves):
+            i, at = self._directions(wave)
+            sources.append(SlenderForces(P.omega, wave.heading * DEG, site, self.body.strips, self.body.water_lines(), motions[:, :, j], mass, P.added_mass[0], self.body.added_mass,
+                                         P.solution.scattering[:, i, at], P.solution.radiation[:, at], P.far[at], factor))
+        return SeaForces([SlowForces(P.omega, [wave.heading], x.table[:, :, None]) for x, wave in zip(sources, waves)], waves, sources)
+
+    def _directions(self, wave):
+        """Number of a wave in the headings of the panel method, and numbers of the directions far away that belong to it."""
+        P = self.panels
+        i, n = int(np.argmin(np.abs(P.headings - wave.heading))), len(P.far) - len(P.headings)
+        return i, np.append(np.arange(n), n + i)
 
     def _panel_members(self):
         chosen = self._panel_names
@@ -438,9 +488,14 @@ class Floating(Fixed):
         T.model.set("node_matrix", x)
         up = site.rho_water * site.gravity * P.volume
         fixed = np.array([0, 0, up[0], up[2], -up[1], 0])
-        self.mean, self.states = [], []
-        for q in range(T.n_cases):
-            slow = self._slow_forces(q)
+        self.mean, self.states, self._base = [None] * T.n_cases, [None] * T.n_cases, {}
+        for q in np.roll(np.arange(T.n_cases), T.n_cases // 2).tolist() if self._slow is True else range(T.n_cases):
+            if self._slow is not True:
+                slow = self._slow_forces(q)
+            elif q < T.n_cases // 2 and self.turbine.cases[q].waves:  # after its copy without drift
+                slow = self._slender_forces(q)
+            else:
+                slow = None
             drift = slow.mean if slow else np.zeros(6)
             Y = np.zeros(6)
             for _ in range(50):
@@ -468,8 +523,8 @@ class Floating(Fixed):
                 raise RuntimeError("no mean position found for load case {}".format(q))
             if abs(X[2]) > 0.5 and q == 0:
                 warnings.warn("the platform rests {:.2f} m from its position in the input; its loads in waves are those of the input".format(X[2]))
-            self.mean.append(X)
-            self.states.append(dict(stiffness=Km - K0, strips=P.strips, diffraction=self.diffraction, panels=self.panels, slow=slow))
+            self.mean[q] = X
+            self.states[q] = dict(stiffness=Km - K0, strips=P.strips, diffraction=self.diffraction, panels=self.panels, slow=slow)
 
     # ---- design and derivatives ----
     @property
@@ -486,6 +541,22 @@ class Floating(Fixed):
 
     def _size(self):
         return len(self._x())
+
+    def _later(self):
+        """The weights of all results of the panel method."""
+        return self.panels.size() if self.panels else 0
+
+    def _finish(self, J):
+        if not self.panels:
+            return J
+        n, at = self._size(), 2 * len(self.tower.outer) + 10
+        rows = np.concatenate([x.reshape(-1, x.shape[-1]) for x in J.values()])
+        by_platform = self.panels.reverse_flat(rows[:, n:])
+        more = np.zeros((len(rows), n))
+        more[:, at:at + by_platform.shape[1]] = by_platform
+        rows = rows[:, :n] + (more if self.fill is None else self._by_fill(more))
+        ends = np.cumsum([0] + [x[..., 0].size for x in J.values()])
+        return {k: rows[a:b].reshape(x.shape[:-1] + (n,)) for (k, x), a, b in zip(J.items(), ends[:-1], ends[1:])}
 
     @property
     def _index(self):
@@ -525,6 +596,8 @@ class Floating(Fixed):
         if self.fill is not None:
             x = self._refill(x)
         self.platform.set(x)
+        if self._slow is True:
+            self.body.set(x)
         if self.panels:
             self.panels.set(self.platform.x)
         self.balance()
@@ -580,6 +653,36 @@ class Floating(Fixed):
             s["lines"] = F_Y, K_Y, F_x, K_x, K0_x
         return s["lines"]
 
+    def _with_slender(self, q, tables, F):
+        """Items as those of `Response.adjoint` for the load case without drift: from weights of the tables of slow forces, a list for each result, and weights
+        (count, 6) of the mean force."""
+        slow, base, P, count = self.states[q]["slow"], self._base[q], self.panels, len(F)
+        motions = np.zeros((count, len(base.w), 6, len(slow.waves)), complex)
+        total = dict(own=np.zeros((count, 6, 6)), panels=np.zeros((count, 6, 6)), mass=np.zeros((count, 6, 6)))
+        scattering, radiation = (np.zeros((count,) + y.shape, complex) for y in (P.solution.scattering, P.solution.radiation))
+        for j, (source, table, wave) in enumerate(zip(slow.sources, slow.forces, slow.waves)):
+            weights = table.reverse_mean(F, wave).astype(complex)
+            for k, x in enumerate(tables):
+                if x is not None:
+                    weights[k] += x[j]
+            g = source.reverse(weights)
+            i, at = self._directions(wave)
+            motions[:, :len(self.f), :, j] = np.einsum("aw,cai->cwi", self._sample, g.pop("motion"))
+            scattering[:, :, i, at] += g.pop("scattering")
+            radiation[:, :, at] += g.pop("radiation")
+            for k, x in g.items():
+                total[k] = total[k] + x if k in total else x
+        on_platform = self.body.reverse(added_mass=total["own"], strips={k: total[k] for k in FIELDS}) + self.body.reverse_water_lines(total["lines"])
+        name = "case{}.mass_matrix".format(q + self.tower.n_cases // 2)
+        for k, (weights, other, more) in enumerate(base.adjoint(None, None, None, None, False, motions)):
+            if more is None:  # nothing depends on the slow forces
+                yield weights, other, more
+                continue
+            W = 0.5 * (total["mass"][k] + total["mass"][k].T)
+            more["panels"][0][0] += total["panels"][k]
+            weights[name] = weights[name] + self._rigid @ W @ self._rigid.T
+            yield weights, other, dict(more, added_mass=-W, far=(scattering[k], radiation[k]), platform=on_platform[k])
+
     def _rows(self, q, items, direct=None):
         """As `Fixed._rows`.  direct: (item, 6 + number of values of the lines), further derivatives with respect to the mean position and to the lines."""
         T, P, X = self.tower, self.platform, self.mean[q]
@@ -628,6 +731,13 @@ class Floating(Fixed):
         # implicit: the position X changes the forces, which change X
         S = by_Y[:count] @ np.linalg.inv(np.eye(6) - by_Y[count:])
         rows, mass, K, M, F, by_lines = (x[:count] + S @ x[count:] for x in (rows, mass, K, M, F, by_lines))
+        # the drift is a force too, and the slow forces change with the response without drift
+        slow = self.states[q]["slow"]
+        by_slow = 0.0
+        if slow is not None and slow.sources:
+            tables = [None if x is None else x["tables"] for x in extra]
+            by_slow = np.concatenate([self._rows(q + T.n_cases // 2, self._with_slender(q, tables[i:i + 24], F[i:i + 24])) for i in range(0, count, 24)])
+        M = M + np.array([np.zeros(36) if x is None or "added_mass" not in x else x["added_mass"].ravel() for x in extra]).reshape(M.shape)
         # platform
         site = self.turbine.site
         slope = np.array([point_mass(P.moments + 1e-30j * e.reshape(4, 4)).imag / 1e-30 for e in np.eye(16)]).T
@@ -649,9 +759,14 @@ class Floating(Fixed):
                 if e is not None:
                     a[i], b[i], x[i] = e["panels"]
             a[:, 0] += M.reshape(-1, 6, 6)
-            by_platform = by_platform + self.panels.reverse(a, b, x)
+            far = [np.zeros((count,) + y.shape, complex) for y in (self.panels.solution.scattering, self.panels.solution.radiation)]
+            for i, e in enumerate(extra):
+                if e is not None and "far" in e:
+                    (far[0][i], far[1][i]), by_platform[i] = e["far"], by_platform[i] + e["platform"]
+            by_slow = by_slow + np.hstack((np.zeros((count, self._size())), self.panels.flat((a, b, x, *far))))
         rows = np.concatenate((rows, by_platform, by_lines), axis=1)
-        return rows if self.fill is None else self._by_fill(rows)
+        rows = rows if self.fill is None else self._by_fill(rows)
+        return by_slow + np.hstack((rows, np.zeros((count, self._later()))))
 
     def _by_fill(self, rows):
         """Add the change of the variable ballast, which keeps the draft."""
@@ -687,7 +802,7 @@ class Floating(Fixed):
             d = [L.tensions(Y + 1e-30j * e, L.x + 0j).imag / 1e-30 for e in np.eye(6)] + [L.tensions(Y + 0j, L.x + 1e-30j * e).imag / 1e-30 for e in np.eye(n)]
             J[q] = self._rows(q, [({}, {}, None)] * len(L.names), np.array(d).T)
         elif name == "fill":
-            J[q] = -self._fill_derivatives()[2]
+            J[q, :self._size()] = -self._fill_derivatives()[2]
         elif name == "platform_std":
             r = self.responses[q]
             h, y = r.platform()
@@ -713,7 +828,7 @@ class Floating(Fixed):
         if self._result is not None:
             return self._result
         res = super().run()
-        res["platform_mean"] = np.array(self.mean)
+        res["platform_mean"] = np.array(self.mean[:len(self.operations)])
         std = []
         for r in self.responses:
             m, s, _ = r.moments_of(r.platform()[0])
@@ -721,7 +836,7 @@ class Floating(Fixed):
             std.append(np.sqrt(np.maximum(m[0], 0)))
         res["platform_std"] = np.array(std)
         if self.lines:
-            res["tension_mean"] = np.array([self.lines.tensions(X) for X in self.mean])
+            res["tension_mean"] = np.array([self.lines.tensions(X) for X in self.mean[:len(self.operations)]])
         if self.fill is not None:
-            res["fill"] = np.full(self.tower.n_cases, self.fill)
+            res["fill"] = np.full(len(self.operations), self.fill)
         return res
