@@ -239,11 +239,13 @@ with OpenFAST for the IEA 15 MW monopile is in `docs/validation.md`. Open: curre
 and comparisons with OpenFAST for a pile in soil and for the IEA 10 and 22 MW turbines.
 Stage 3 is written: `rawt.floating` has a rigid platform (mass, hydrostatics, strip theory), catenary moorings and the mean position, and agrees with
 RAFT for the OC3 spar and the VolturnUS-S in waves. The derivatives with respect to tower, platform, ballast and moorings are exact;
-`examples/optimize_floating.py` uses them. Open: comparison with OpenFAST in wind and waves, the second order speed filter, currents, lines with several segments, and flexible platforms.
-Stage 4 has started: pyHAMS 2 has the radiation and excitation solver for deep and finite water with derivatives. It also has panel meshes of
-members with derivatives with respect to their ends and sizes. Open: removal of covered surfaces where members join, pressures on the hull,
-coupling to RAWT.
-Next: the panel method from pyHAMS 2 in RAWT (stage 4), and a comparison with OpenFAST in wind and waves.
+`examples/optimize_floating.py` uses them. The comparison with OpenFAST in wind and waves is in `docs/validation.md`. Open: side-side fatigue above 0.2 Hz, the second order speed filter,
+currents, drag of the mooring lines, lines with several segments, and flexible platforms.
+Stage 4 is written: pyHAMS 2 has the radiation and excitation solver for deep and finite water, and panel meshes of joined members, with derivatives; `Floating(turbine, panels=True)`
+uses it. Open: pressures on the hull.
+Strip theory stays the default: it needs no further package, takes a fraction of the time, and is good for spars and for the slow motions in wind. Platforms with large pontoons or
+closely spaced columns, and any optimization of the shape of the hull, should use the panel method.
+Next: second-order wave forces (stage 5), which decide surge and the loads of the moorings in high waves.
 
 | Stage | Content | Result |
 |---|---|---|

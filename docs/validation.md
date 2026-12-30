@@ -120,4 +120,43 @@ What the comparison showed:
   rests 0.67 m deeper, and its motions in RAFT are 2 to 3% smaller. RAWT warns if the mean heave is more than 0.5 m.
 - **Ends of pontoons.** RAWT leaves out the added mass and drag of faces that touch another member. In RAFT the added masses of both ends of a rectangular member cancel
   each other because of a missing absolute value, and their drag counts. This is the likely reason for the difference in pitch of the VolturnUS-S.
-- **Not compared yet:** wind, and any case with OpenFAST.
+
+## VolturnUS-S in OpenFAST
+
+Reference: OpenFAST 5.0.1 with ROSCO, the model of the IEA 15 MW turbine on the VolturnUS-S platform: MoorDyn, first-order loads from WAMIT, flexible blades, dynamic
+inflow and unsteady airfoils. TurbSim wind of class B, JONSWAP waves (Hs 1.3, 2.3 and 3.6 m at 8, 14 and 20 m/s; 6 m with waves only). Four seeds, three at 20 m/s, of 1200 s
+after 300 s (waves only: 2000 s); fatigue and largest values are averages over pieces of 600 s. `tests/test_floating.py` checks these numbers.
+
+RAWT got three inputs from the OpenFAST model, because the example file differs from it: mass, center of mass and volume of the platform; the tower (1467 t instead of 1250 t); and
+the drag (coefficients times 1.64, which gives the quadratic drag in surge of the OpenFAST model).
+
+| Result | OpenFAST | Strips | Panels |
+|---|---|---|---|
+| period of heave (s) | 20.7 | 16.7 | 20.4 |
+| period of pitch (s) | 28.9 | 27.1 | 28.5 |
+| tower frequency, fore-aft (Hz) | 0.49 | 0.52 | 0.49 |
+
+Ratios of RAWT to OpenFAST, strips / panels:
+
+| Wind (m/s) | surge, std. | heave, std. | pitch, std. | fore-aft moment, std. | fore-aft fatigue | fore-aft, largest | side-side, std. | side-side fatigue |
+|---|---|---|---|---|---|---|---|---|
+| waves only | 0.99 / 1.01 | 0.87 / 1.06 | 0.57 / 1.03 | 0.74 / 1.04 | 0.84 / 1.04 | 0.89 / 1.05 | | |
+| 8 | 0.96 / 0.96 | 0.84 / 0.95 | 1.01 / 1.01 | 1.04 / 1.03 | 1.12 / 1.09 | 1.17 / 1.15 | 1.79 / 1.43 | 2.62 / 1.83 |
+| 14 | 1.19 / 1.19 | 0.87 / 1.03 | 1.03 / 1.05 | 1.06 / 1.12 | 1.08 / 1.16 | 1.07 / 1.10 | 1.20 / 1.24 | 1.34 / 1.42 |
+| 20 | 1.15 / 1.17 | 0.81 / 1.00 | 1.05 / 1.07 | 1.02 / 1.18 | 0.95 / 1.12 | 0.94 / 1.04 | 1.08 / 1.12 | 1.19 / 1.27 |
+
+The moments are those at the foot of the tower. The statistical error of the reference is 4 to 9% for surge and pitch, 1 to 7% fore-aft, and 6 to 14% side-side.
+The mean surge agrees within 1.1 m, the mean pitch within 0.22 degrees, and the mean heave within 0.05 m.
+
+What the comparison showed:
+
+- **Strips or panels.** Strip theory is good for the slow motions in wind: its pitch and surge are as close as those of the panel method. In the band of the waves it is not good enough
+  for this platform with its large pontoons: pitch in waves is 43% too low, the tower moment 26% too low, and the period of heave 4 s too short. The panel method removes these differences. For
+  the OC3 spar the two methods agree within 3% in surge and pitch.
+- **Drag decides the slow surge.** With the coefficients of the example file the standard deviation of surge at 14 m/s was 50% too high; with the drag of the OpenFAST model it is 19%. Part of the
+  rest is the drag of the mooring lines, which RAWT leaves out: without it, surge in OpenFAST is 16% larger.
+- **Fore-aft loads are on the high side** with the panel method, by 4 to 16% for fatigue.
+- **Open: side-side fatigue is too high**, by 27 to 83%. The difference is above 0.2 Hz, in the first side-side mode of the tower at 0.50 Hz. At 8 m/s the sixth multiple of the rotor speed
+  (0.57 Hz) is near it.
+- **Second-order wave forces** are not in RAWT. With them (difference frequencies from WAMIT), OpenFAST with waves of 6 m and no wind has a standard deviation of surge of 1.28 m instead of 0.47 m, of pitch of 0.62
+  instead of 0.33 degrees, and a mean surge of 2.3 m instead of 0.4 m. The fatigue of the tower grows by only 5%. Loads of moorings and extreme offsets in high waves need them.

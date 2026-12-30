@@ -4,7 +4,7 @@ Frequency domain analysis of onshore, monopile and floating wind turbines with e
 [gradframe](https://github.com/gbarter/gradframe) and CCBlade 2.
 
 **In development.** Turbines on land and on monopiles work: response to turbulent wind and waves, with fatigue and extreme loads. Floating
-turbines work with strip theory and are not yet compared with OpenFAST; see `PLAN.md`.
+turbines work with strip theory or a panel method and are compared with OpenFAST in `docs/validation.md`; see `PLAN.md` for what is missing.
 
 ## Turbines on land
 
@@ -61,6 +61,8 @@ motion to the pitch angle. Ballast without a density is sea water that keeps the
 Strip theory is the default. With `Floating(turbine, panels=True)` the loads on the members come from the panel method of
 [pyHAMS 2](https://github.com/NLRWindSystems/pyHAMS/tree/v2), including radiation damping and the interaction of the members, and strips only add the drag. It needs no
 coefficients of added mass, and derivatives work the same way. `panels=["outer_column"]` does so for some members only.
+Strips are enough for spars, for the slow motions in wind and for early design. Use panels for platforms with large pontoons, where strips miss the period of heave, the pitch and the
+tower loads in waves (see `docs/validation.md`), and to optimize the shape of a hull.
 Not included yet: second order wave loads, dynamics of the mooring lines, lines with several segments, flexible platforms and currents.
 Loads in waves are those of the platform at the draft of the input, so check that the mean heave is small.
 

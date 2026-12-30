@@ -10,6 +10,8 @@ fixes are in branches of the RAFT and pyHAMS repositories, each with tests that 
 | `flexible-rotor-excitation` | `dev` | 1 |
 | `rectangular-mesh` | `main` | 11 |
 | `water-depth` (pyHAMS) | `main` | 12 |
+| `waterplane-signs` | `main` | 13 |
+| `rectangular-sizes` | `main` | 14 |
 
 | # | Title | Affects |
 |---|---|---|
@@ -28,8 +30,6 @@ fixes are in branches of the RAFT and pyHAMS repositories, each with tests that 
 | 12 | Panel method results are always for deep water (pyHAMS) | Long waves, most of all in shallow water |
 | 13 | Sign of the coupling of heave, roll and pitch by the water plane | Platforms whose water plane is not symmetric about the origin |
 | 14 | Sizes of rectangular members mean different things in different places | Rectangular members that are not square |
-
-No branch has fixes for 13 and 14 yet.
 
 ---
 
@@ -175,13 +175,13 @@ formulas for finite depth lose accuracy there and overflow. Pull request NLRWind
 should have the opposite sign: a positive pitch angle lowers the points at positive x, which adds buoyancy, so C35 is -ρg times the first moment about y, as in WAMIT. Checked against finite differences
 of the buoyancy of an inclined member (`test_buoyancy_of_an_inclined_member`). The sums over the members vanish for the usual symmetric platforms.
 
-**Fix:** change the three signs, for rigid and flexible members.
+**Fix:** change the three signs, for rigid and flexible members. Pull request NLRWindSystems/RAFT#112.
 
 ## 14. Sizes of rectangular members mean different things in different places
 
-The drag in the first transverse direction uses the first size as the width that faces the flow, so this size lies along the second direction. The moments of inertia of the
-water plane take the same size along the first direction. For a pontoon with `d: [12.5, 7.0]` the drag is that of a pontoon 12.5 m wide and 7 m high. RAWT reads the sizes like the
-drag does for pontoons and inclined members, and like the water plane for upright ones.
+Drag, beam stiffness, plots, the chord of underwater blades and the mesh with intersections take the first size as normal to the first transverse direction p1. The inertia of rigid
+members and ballast, the water plane and the panel mesh without intersections take it along p1. For a pontoon with `d: [12.5, 7.0]` the drag is that of a pontoon 12.5 m wide and
+7 m high, and the inertia that of one 7 m wide and 12.5 m high.
 Related: the added mass of the ends of rectangular members has no absolute value (`calcHydroConstants`), so that the two ends cancel each other; circular members have one.
 
-**Fix:** agree on one meaning, and use it in all places.
+**Fix:** the first size is normal to p1 in all places, so that the design files stay as they are. Pull request NLRWindSystems/RAFT#113. RAWT reads the sizes this way.

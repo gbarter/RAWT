@@ -1,4 +1,5 @@
 """Rigid platforms, moorings, and the response of floating turbines."""
+import json
 import os
 
 import numpy as np
@@ -343,3 +344,45 @@ def test_panels_against_strips():
     assert len(d.panels.which) == 4 and d.platform.added_mass[2, 2] > 0
     with pytest.raises(ValueError, match="no member"):
         Floating(t, panels="mast", **COARSE)
+
+
+@pytest.mark.parametrize("panels", [False, pytest.param(True, marks=needs_panels)])
+def test_against_openfast(panels):
+    """The tower, the mass of the platform and the drag are those of the OpenFAST model; docs/validation.md explains the differences."""
+    with open(os.path.join(EXAMPLES, "..", "tests", "data", "openfast_volturnus.json")) as f:
+        data = json.load(f)
+    speeds = ["0", "8", "14", "20"]
+    t = turbine("VolturnUS-S", outer_column=5165.3)
+    t.nacelle = rawt.read(os.path.join(EXAMPLES, "IEA-15-240-RWT.yaml"), os.path.join(EXAMPLES, "monopile.yaml")).nacelle
+    t.cases = [Case(float(U) or 0.01, turbulence="B" if U != "0" else 0.0, status="operating" if U != "0" else "parked",
+                    waves=[Waves(data["sea"][U]["height"], data["sea"][U]["period"])]) for U in speeds]
+    tower, given = t.tower, data["tower"]
+    z = tower.ends[0, 2] + tower.s * (tower.ends[1, 2] - tower.ends[0, 2])
+    inner = tower.outer - 2 * tower.t
+    line = [np.polyfit(given["height"], given[k], 6) for k in ("mass", "stiffness")]
+    tower.rho = np.polyval(line[0], z) / (np.pi / 4 * (tower.outer**2 - inner**2))
+    tower.E = np.polyval(line[1], z) / (np.pi / 64 * (tower.outer**4 - inner**4))
+    for m in t.part("platform"):
+        m.Cd = 1.637 * m.Cd
+    a = Floating(t, panels=panels, n_azimuth=12)
+    drag = a.platform.strips
+    assert np.einsum("ni,ni->", drag.drag, drag.axes[:, :, 0]**2) == pytest.approx(data["platform"]["quadratic_drag_surge"], rel=0.01)
+    own, P = data["platform"], a.platform
+    xx, z = own["inertia_yaw"] / 2, own["center_of_mass"]
+    P.moments = np.diag([xx, xx, own["inertia_roll_pitch"] - xx + own["mass"] * z**2, own["mass"]])
+    P.moments[2, 3] = P.moments[3, 2] = own["mass"] * z
+    P.volume = own["volume"] * np.array([1.0, 0, 0, own["center_of_buoyancy"]])
+    a.balance()
+    r = a.run()
+    degrees = np.array([1, 1, 1, 180 / np.pi, 180 / np.pi, 180 / np.pi])
+    if panels:
+        np.testing.assert_allclose(1 / r["frequency"][0, [5, 3]], [data["free_decay_periods"]["heave"], data["free_decay_periods"]["pitch"]], rtol=0.03)
+    for q, U in enumerate(speeds):
+        c = data["cases"][U]
+        mean, std = r["platform_mean"][q] * degrees, r["platform_std"][q] * degrees
+        assert abs(mean[0] - c["motion_mean"][0]) < 1.2 and abs(mean[2] - c["motion_mean"][2]) < 0.08 and abs(mean[4] - c["motion_mean"][4]) < 0.25
+        limits = (0.22, 0.08, 0.10) if panels else (0.22, 0.20, 0.07 if U != "0" else 0.45)
+        for i, limit in zip((0, 2, 4), limits):
+            assert abs(std[i] / c["motion_std"][i] - 1) < limit, (U, i)
+        x = np.array([r["moment_" + k][q, 0, 0] for k in ("mean", "std", "del", "max")]) / 1e6 / c["fore_aft"]
+        assert np.all(np.abs(x - 1) < ([0.14, 0.2, 0.19, 0.17] if panels else [0.14, 0.28, 0.18, 0.19])), (U, x)

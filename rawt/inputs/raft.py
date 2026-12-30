@@ -51,8 +51,8 @@ def _members(m, part, potential):
     for i, h in enumerate(headings if several else [headings]):
         ends = np.array([_turn(array(m[e]), number(h)) for e in ("rA", "rB")])
         upright = np.allclose(ends[0, :2], ends[1, :2])
-        if not round_ and not upright:
-            # RAFT takes the first size as the width that faces vertical flow, which is the second one here
+        if not round_:
+            # RAFT's first size is normal to p1 (its pull request 113 makes this so everywhere), the first one here lies along p1
             sizes, inside = outer[:, ::-1], [(w, t, np.ravel(x)[::-1]) for w, t, x in caps]
         else:
             sizes, inside = outer, caps
