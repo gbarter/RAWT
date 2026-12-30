@@ -1,0 +1,245 @@
+{
+ "about": "IEA 3.4 MW turbine on land in OpenFAST 5.0.1 with ROSCO: averages of six seeds of 600 s (TurbSim, Kaimal, class A). Bending moments at the ground in MNm: mean, standard deviation, damage equivalent range (slope 4, 1 Hz), largest. Tower damping 1% in ElastoDyn, which is 0.52% of critical for the tower with the nacelle.",
+ "models": {
+  "rigid": "rigid blades, quasi-steady rotor aerodynamics",
+  "full": "flexible blades, dynamic inflow and unsteady airfoils"
+ },
+ "rigid": {
+  "8": {
+   "seeds": 6,
+   "fore_aft": [
+    39.86,
+    13.13,
+    22.21,
+    74.03
+   ],
+   "fore_aft_error": [
+    0.4623,
+    0.3549,
+    0.6048,
+    0.9769
+   ],
+   "side_side": [
+    2.637,
+    4.849,
+    13.26,
+    18.77
+   ],
+   "side_side_error": [
+    0.04544,
+    0.3563,
+    1.541,
+    2.879
+   ],
+   "rotor_speed_rpm": [
+    9.038,
+    1.223
+   ],
+   "pitch_deg": [
+    0.3356,
+    0.915
+   ],
+   "acceleration": [
+    0.2789,
+    0.1646
+   ]
+  },
+  "14": {
+   "seeds": 6,
+   "fore_aft": [
+    33.4,
+    8.885,
+    19.33,
+    66.05
+   ],
+   "fore_aft_error": [
+    0.2184,
+    0.271,
+    0.3295,
+    1.723
+   ],
+   "side_side": [
+    4.477,
+    3.351,
+    9.139,
+    16.11
+   ],
+   "side_side_error": [
+    0.0215,
+    0.108,
+    0.2522,
+    0.7598
+   ],
+   "rotor_speed_rpm": [
+    11.66,
+    0.6625
+   ],
+   "pitch_deg": [
+    13.06,
+    2.863
+   ],
+   "acceleration": [
+    0.2625,
+    0.123
+   ]
+  },
+  "20": {
+   "seeds": 6,
+   "fore_aft": [
+    25.35,
+    11.1,
+    27.87,
+    66.97
+   ],
+   "fore_aft_error": [
+    0.0761,
+    0.2201,
+    0.5647,
+    1.564
+   ],
+   "side_side": [
+    5.583,
+    6.955,
+    18.52,
+    28.33
+   ],
+   "side_side_error": [
+    0.06837,
+    0.2131,
+    0.6299,
+    1.103
+   ],
+   "rotor_speed_rpm": [
+    11.56,
+    1.217
+   ],
+   "pitch_deg": [
+    21.65,
+    2.356
+   ],
+   "acceleration": [
+    0.3573,
+    0.2442
+   ]
+  }
+ },
+ "full": {
+  "8": {
+   "seeds": 6,
+   "fore_aft": [
+    41.57,
+    13.29,
+    22.07,
+    74.06
+   ],
+   "fore_aft_error": [
+    0.4404,
+    0.3429,
+    0.8924,
+    0.872
+   ],
+   "side_side": [
+    2.526,
+    4.482,
+    12.17,
+    17.54
+   ],
+   "side_side_error": [
+    0.04251,
+    0.2765,
+    0.8436,
+    1.442
+   ],
+   "rotor_speed_rpm": [
+    9.152,
+    1.264
+   ],
+   "pitch_deg": [
+    0.3694,
+    0.9138
+   ],
+   "acceleration": [
+    0.2905,
+    0.1527
+   ]
+  },
+  "14": {
+   "seeds": 6,
+   "fore_aft": [
+    32.11,
+    9.737,
+    21.84,
+    67.69
+   ],
+   "fore_aft_error": [
+    0.2447,
+    0.2657,
+    0.4066,
+    1.449
+   ],
+   "side_side": [
+    4.498,
+    3.795,
+    10.42,
+    17.15
+   ],
+   "side_side_error": [
+    0.0265,
+    0.09115,
+    0.2747,
+    0.6857
+   ],
+   "rotor_speed_rpm": [
+    11.66,
+    0.6691
+   ],
+   "pitch_deg": [
+    13.3,
+    2.835
+   ],
+   "acceleration": [
+    0.3415,
+    0.1507
+   ]
+  },
+  "20": {
+   "seeds": 6,
+   "fore_aft": [
+    24.17,
+    12.02,
+    29.94,
+    70.59
+   ],
+   "fore_aft_error": [
+    0.08099,
+    0.2655,
+    0.9831,
+    2.6
+   ],
+   "side_side": [
+    5.844,
+    8.038,
+    21.92,
+    32.32
+   ],
+   "side_side_error": [
+    0.06916,
+    0.1996,
+    0.5911,
+    1.442
+   ],
+   "rotor_speed_rpm": [
+    11.56,
+    1.213
+   ],
+   "pitch_deg": [
+    21.77,
+    2.306
+   ],
+   "acceleration": [
+    0.4522,
+    0.3012
+   ]
+  }
+ }
+}

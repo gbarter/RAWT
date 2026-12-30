@@ -3,7 +3,27 @@
 Frequency domain analysis of onshore, monopile and floating wind turbines with exact derivatives, built on OpenMDAO,
 [gradframe](https://github.com/gbarter/gradframe) and CCBlade 2.
 
-**In development.** So far the package reads turbine descriptions; see `PLAN.md` for what comes next.
+**In development.** Turbines on land work: response of the tower to turbulent wind, with fatigue and extreme loads. Monopiles and
+floating turbines can be read but not analysed yet; see `PLAN.md`.
+
+## Turbines on land
+
+```python
+from rawt.onshore import Onshore
+
+a = Onshore(rawt.read("examples/IEA-3.4-130-RWT.yaml", "examples/onshore.yaml"))
+r = a.run()                               # 0.3 s for each load case
+r["moment_del"][0, 0]                     # damage equivalent moments at the ground, fore-aft and side-side (Nm), first load case
+r["frequency"], r["motion_std"], r["moment_max"]
+J = a.derivatives(["moment_del"])         # exact, with respect to diameter, thickness and nacelle
+```
+
+Included: turbulence with the spectrum and coherence of IEC 61400-1 as seen by turning blades, blade element momentum loads and
+their derivatives (CCBlade), pitch and torque control, tower shadow and shear, gyroscopic loads, tower drag, geometric stiffness.
+Not included: flexible blades, dynamic inflow, wind from the side, lateral and vertical turbulence, transients such as gusts and shutdowns.
+
+`rawt.omdao` has OpenMDAO components, and `examples/optimize_tower.py` uses them to find the lightest tower with limits on fatigue, stress and
+frequency, in under a minute.
 
 ## Input
 
@@ -22,7 +42,9 @@ has no place for the site, load cases, frequencies, and the mass of the rotor an
 ```yaml
 site: {shear: 0.2, rho_air: 1.225}
 frequencies: {min: 0.002, max: 0.5}          # Hz
-rna: {mass: 1.7e5, cg: [-0.2, 0.0, 1.9], inertia: [1.3e7, 7.0e6, 7.5e6, 0, 0, 0]}
+rna: {mass: 1.7e5, cg: [-1.6, 0.0, 1.2], inertia: [2.9e7, 1.8e7, 1.8e7, 0, 0, 0]}
+rotor: {inertia: 2.87e7, generator_inertia: 9.9e6, efficiency: 0.94}     # both inertias about the rotor's shaft
+control: {constant_power: false, speed_filter: 0.21}                     # rad/s
 cases:
   - {wind_speed: 10.0, turbulence: B}
   - {wind_speed: 40.0, status: parked, turbulence: 0.11}

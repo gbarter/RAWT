@@ -1,12 +1,16 @@
 # Values that windIO has no place for, for the IEA 3.4 MW turbine on land
 site: {shear: 0.2, rho_air: 1.225}
-frequencies: {min: 0.002, max: 1.0}  # Hz
 # nacelle, hub and blades, put together from the turbine's OpenFAST model
 rna:
   mass: 170573
   cg: [-1.635, -0.079, 1.223]  # from the top of the tower
   inertia: [2.8702e+07, 1.7980e+07, 1.8032e+07, 2.5280e+04, -9.7423e+05, -4.5760e+03]  # about the center of mass: xx, yy, zz, xy, xz, yz
+rotor:
+  inertia: 2.871e+07  # of blades and hub about the shaft
+  generator_inertia: 9.932e+06  # times the gear ratio squared
+  efficiency: 0.9366  # of gearbox and generator
 cases:
   - {wind_speed: 8.0, turbulence: A}
   - {wind_speed: 14.0, turbulence: A}
+  - {wind_speed: 20.0, turbulence: A}
   - {wind_speed: 42.5, turbulence: 0.11, status: parked}

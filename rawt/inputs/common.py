@@ -11,7 +11,7 @@ from scipy.interpolate import PchipInterpolator
 from ..turbine import Case, NacelleAssembly, Waves
 
 STEEL = dict(E=2.0e11, nu=0.3, rho=7850.0)
-KNOWN = ("site", "cases", "frequencies", "rna", "tower", "monopile", "platform")
+KNOWN = ("site", "cases", "frequencies", "rna", "rotor", "control", "tower", "monopile", "platform")
 # Fine between grid points for angles at which rotors operate
 ALPHA = np.unique(np.concatenate((np.linspace(-180, -30, 51), np.linspace(-30, 30, 121), np.linspace(30, 180, 51))))
 
@@ -122,6 +122,12 @@ def merge(turbine, options):
         turbine.frequencies = read_frequencies(options["frequencies"])
     if "rna" in options:
         turbine.nacelle = read_nacelle(options["rna"])
+    for part in ("rotor", "control"):
+        for k, v in options.get(part, {}).items():
+            target = getattr(turbine, part)
+            if target is None or not hasattr(target, k):
+                raise ValueError("the turbine has no {}: {}".format(part, k))
+            setattr(target, k, array(v) if isinstance(v, list) else v if isinstance(v, bool) or v is None else number(v))
     for part in ("tower", "monopile", "platform"):  # Cd, Ca, rigid ... for all members of a part
         for k, v in options.get(part, {}).items():
             for m in turbine.part(part):
@@ -140,7 +146,7 @@ def read_site(values, depth=None):
     unknown = set(values) - {f.name for f in fields(Site)}
     if unknown:
         raise ValueError("unknown entries of the site: {}".format(", ".join(sorted(unknown))))
-    site = Site(**{k: None if v is None else number(v) for k, v in values.items()})
+    site = Site(**{k: None if v is None else array(v) if k == "foundation" else number(v) for k, v in values.items()})
     if site.depth is None:
         site.depth = depth
     return site

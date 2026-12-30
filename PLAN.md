@@ -232,6 +232,10 @@ Each stage ends with working examples, checked derivatives, validation and docum
 
 **Status:** stage 0 is written: `rawt.read` for windIO and RAFT files, `Model.reverse` and `Model.matrices` in gradframe, and
 `Rotor.sensitivities` with its OpenMDAO component in CCBlade. The versions in WISDEM are the same.
+Stage 1 is written for tower design: `rawt.onshore`, OpenMDAO components, `examples/optimize_tower.py`, and the comparison with OpenFAST
+in `docs/validation.md`. Open: derivatives with respect to the blades, wind from the side, flexible blades.
+Stage 4 has started: pyHAMS 2 has the radiation and excitation solver for deep and finite water with derivatives. Open: meshes of members with
+derivatives, pressures on the hull, coupling to RAWT.
 
 | Stage | Content | Result |
 |---|---|---|

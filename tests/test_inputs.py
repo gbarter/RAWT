@@ -135,8 +135,8 @@ def test_onshore():
     c = t.control
     assert c.pitch_kp[0] == pytest.approx(-0.007060, rel=1e-6) and c.pitch_ki[0] == pytest.approx(-0.000743, rel=1e-6)
     assert c.torque_kp == pytest.approx(-961.51861, rel=1e-6) and c.torque_ki == pytest.approx(-122.25273, rel=1e-6)
-    assert len(t.cases) == 3 and t.cases[2].status == "parked" and t.cases[0].turbulence == "A"
-    assert t.nacelle.mass == pytest.approx(1.706e5, rel=1e-3) and t.frequencies[-1] == pytest.approx(1.0)
+    assert len(t.cases) == 4 and t.cases[3].status == "parked" and t.cases[0].turbulence == "A"
+    assert t.nacelle.mass == pytest.approx(1.706e5, rel=1e-3) and t.frequencies is None
     out = operate(t, 8.0, 8.0 * 8.0175 / t.rotor.blade.Rtip * 30 / np.pi, 0.0)
     assert 0.44 < out.CP < 0.5
 

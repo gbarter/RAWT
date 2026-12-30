@@ -42,7 +42,10 @@ class Rotor:
     gear_ratio: float = 1.0
     rated_power: float | None = None
     rated_speed: float | None = None  # rpm
-    inertia: float | None = None  # of rotor and generator about the shaft, on the side of the rotor
+    inertia: float | None = None  # of blades and hub about the shaft
+    generator_inertia: float = 0.0  # on the side of the rotor: times the gear ratio squared
+    efficiency: float = 1.0  # electrical power / power of the rotor
+    tip_speed_ratio: float | None = None  # below rated power, None: the one with the most power
     # steady operation, if given: wind speed, rotor speed (rpm), pitch
     U: np.ndarray | None = None
     Omega: np.ndarray | None = None
@@ -60,6 +63,8 @@ class Control:
     torque_ki: float = 0.0  # Nm / rad
     float_kp: float = 0.0  # s, pitch from the velocity of the nacelle
     fine_pitch: float = 0.0
+    constant_power: bool = False  # above rated power, instead of constant torque
+    speed_filter: float | None = None  # rad/s, corner of the first order filter of the measured speed
 
 
 @dataclass
@@ -146,6 +151,7 @@ class Site:
     gravity: float = 9.80665
     soil_shear_modulus: float | None = None  # None: clamped
     soil_poisson: float = 0.4
+    foundation: np.ndarray | None = None  # stiffness (6, 6) or its diagonal at the foot of a tower on land, None: clamped
 
 
 @dataclass

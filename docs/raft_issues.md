@@ -135,3 +135,27 @@ but `id` counts nodes, which have six degrees of freedom each. This is right onl
 lines after it call `np.interp` with arrays of several dimensions, which fails.
 
 **Fix:** interpolate along the span with `PchipInterpolator(station_position, ...)(grid)`.
+
+## 11. Panels of rectangular members face in different directions
+
+`meshRectangularMember` (`member2pnl.py`) does not give all faces of a member the same orientation. The area vectors of a closed
+body add up to zero, but for one pontoon of the VolturnUS-S (`potModMaster: 2`, no other change) they add up to thousands of m².
+Added mass, damping and excitation from the panel method are then wrong. The long-wave heave force, for example, should be the area of the
+water plane, 447 m² times ρg. HAMS gives 3,200 m². Circular members are meshed correctly.
+
+**Fix:** order the corners of every face counterclockwise as seen from the water, and test that the area vectors add up to zero.
+
+## 12. Panel method results are always for deep water (pyHAMS)
+
+`pyhams.write_control_file` writes the water depth with a negative sign, with the comment that HAMS expects this. HAMS takes a negative
+depth for infinitely deep water (`InputFiles.f90`: "H<0: For infinite water depth"). All results of RAFT with the panel method are therefore
+for deep water. Checked by running both signs:
+
+| Case | Surge excitation, too low by |
+|---|---|
+| Cylinder of 1 m radius in 10 m of water, 0.5 rad/s | 52% |
+| The same, 1 rad/s | 16% |
+| Columns of the VolturnUS-S in 200 m, 0.02 Hz | 41% |
+| The same, 0.05 Hz | 2% |
+
+**Fix:** write the depth as a positive number. pyHAMS 2 does.
