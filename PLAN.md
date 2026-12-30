@@ -54,11 +54,12 @@ This is a sound basis, and RAWT should keep the formulation of the hydrodynamics
 
 ### 2.3 Defects found
 
-RAFT was not changed. `docs/raft_issues.md` has drafts of issues for these and five further defects, with the way each was confirmed.
+`docs/raft_issues.md` describes all of them. Fixes are in the RAFT branches `bug-fixes`, `blade-stations` and `flexible-rotor-excitation`.
 
 | Defect | Where | Status |
 |---|---|---|
-| The flexible VolturnUS-S example stops with an array shape error when the turbine is present (426 DOFs written into 6) | `raft_model.py:1258` | Confirmed |
+| The flexible VolturnUS-S example stops with an array shape error when the turbine is present (426 DOFs written into 6) | `raft_model.py:1258` in `dev` | Confirmed |
+| Wind turbulence causes no motion: the solution for the rotor excitation is disabled (`dev` enables it again) | `raft_model.py:1254` in `main` | Confirmed |
 | Outputs of flexible models slice the response with `id:id+6`, which is right only for node 0 | `saveTurbineOutputs` | Read |
 | Hydrodynamic excitation of members is called without the site's density and gravity, so defaults are used | `calcHydroExcitation` | Read |
 | Axial drag area of rectangular members uses one side length twice | `raft_member.py:1867`, `2070` | Read |
