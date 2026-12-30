@@ -58,7 +58,10 @@ r["moment_del"][0, 0]                                     # at the foot of the t
 A rigid platform carries the flexible tower. Included: the mean position on elastic catenary moorings with large offsets, hydrostatics, strip theory with the pressure on the
 ends of the members, and for circular members the correction of MacCamy and Fuchs; drag linearized with the motion caused by all waves and wind; and the feedback of the nacelle
 motion to the pitch angle. Ballast without a density is sea water that keeps the platform at its draft.
-Not included yet: the panel method, second order wave loads, dynamics of the mooring lines, lines with several segments, flexible platforms and currents.
+Strip theory is the default. With `Floating(turbine, panels=True)` the loads on the members come from the panel method of
+[pyHAMS 2](https://github.com/NLRWindSystems/pyHAMS/tree/v2), including radiation damping and the interaction of the members, and strips only add the drag. It needs no
+coefficients of added mass, and derivatives work the same way. `panels=["outer_column"]` does so for some members only.
+Not included yet: second order wave loads, dynamics of the mooring lines, lines with several segments, flexible platforms and currents.
 Loads in waves are those of the platform at the draft of the input, so check that the mean heave is small.
 
 ```python

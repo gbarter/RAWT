@@ -227,7 +227,20 @@ COARSE = dict(n_azimuth=6, n_elements=4, spacing=8.0, tower_shadow=False, freque
 OUTPUTS = ["moment_mean", "moment_std", "moment_del", "moment_max", "motion_std", "frequency", "platform_mean", "platform_std", "tension_mean"]
 
 
-@pytest.fixture(scope="module", params=["OC3spar", "VolturnUS-S", "variable ballast"])
+def has_panels():
+    try:
+        import pyhams
+
+        return hasattr(pyhams, "Body")
+    except ImportError:
+        return False
+
+
+needs_panels = pytest.mark.skipif(not has_panels(), reason="needs pyHAMS 2")
+PANELS = dict(panels=["center", "outer", "pontoon"], panel_settings=dict(panel=7.0, omega=[0.1, 0.3, 0.45, 0.6, 0.75, 0.9, 1.1, 1.4, 1.8]))
+
+
+@pytest.fixture(scope="module", params=["OC3spar", "VolturnUS-S", "variable ballast", pytest.param("panels", marks=needs_panels)])
 def analysis(request):
     if request.param == "OC3spar":
         t = turbine("OC3spar")
@@ -237,9 +250,9 @@ def analysis(request):
             if m.name.startswith("outer_column"):
                 m.ballast = [(0.0, 0.07, 5000.0)]
             elif m.name.startswith("pontoon"):
-                m.ballast = [(0.0, 0.9, 1025.0 if request.param == "VolturnUS-S" else None)] if m.name != "pontoon1" else [(0.0, 0.8, 1025.0)]
+                m.ballast = [(0.0, 0.9, None if request.param == "variable ballast" else 1025.0)] if m.name != "pontoon1" else [(0.0, 0.8, 1025.0)]
     t.cases = [Case(16.0, turbulence="B", waves=[Waves(6.0, 10.0, heading=20.0), Waves(2.0, 14.0, heading=-50.0)])]
-    a = Floating(t, **COARSE)
+    a = Floating(t, **COARSE, **(PANELS if request.param == "panels" else {}))
     of = OUTPUTS + (["fill"] if a.fill is not None else [])
     a.run()
     return a, of, a.derivatives(of), a.design
@@ -262,6 +275,9 @@ def test_derivatives(analysis, group):
     rng = np.random.default_rng(3)
     d = {k: rng.normal(size=x[k].shape) * np.maximum(np.abs(x[k]), 0.5 if group == "ends" else 0.0) for k in names}
     h = 1e-5 if group in ("mooring_anchor", "mooring_length") else 1e-4
+    hull = a.panels is not None and group in ("ends", "outer")
+    if hull:  # corners must not move more than 5 mm, and the integrals over panels have small jumps where the rule changes with the distance
+        h = 2e-5
 
     def at(s):
         a.set(**{k: x[k] + s * h * d[k] for k in names})
@@ -277,7 +293,7 @@ def test_derivatives(analysis, group):
         g = sum(J[o, k] @ d[k] for k in names)
         g = pairs(g) if o == "frequency" else g
         rounding = 1e-10 * np.abs(y[0]).max() / h
-        np.testing.assert_allclose(g, fd, rtol=0, atol=1e-3 * np.abs(fd).max() + rounding, err_msg=o)
+        np.testing.assert_allclose(g, fd, rtol=0, atol=(5e-3 if hull else 1e-3) * np.abs(fd).max() + rounding, err_msg=o)
 
 
 def test_components():
@@ -306,3 +322,24 @@ def test_components():
     for o in (*of, "platform_mass"):
         fd = (values[1][o] - values[0][o]) / (2 * h)
         np.testing.assert_allclose(J[o, "center_spar_outer"][:, 0], fd.ravel(), rtol=0, atol=1e-3 * np.abs(fd).max(), err_msg=o)
+
+
+@needs_panels
+def test_panels_against_strips():
+    """For a slender spar both methods agree.  For the VolturnUS-S the panel method finds the heave period of its designers, 20.4 s."""
+    t = turbine("OC3spar", center_spar=1793.4)
+    t.cases = [Case(0.01, status="parked", waves=[Waves(6.0, 10.0, heading=30.0)])]
+    a, b = Floating(t, **COARSE), Floating(t, panels=True, panel_settings=dict(panel=3.0), **COARSE)
+    x, y = a.run(), b.run()
+    np.testing.assert_allclose(y["platform_std"][0, :2], x["platform_std"][0, :2], rtol=0.03)
+    np.testing.assert_allclose(y["platform_std"][0, 2], x["platform_std"][0, 2], rtol=0.12)  # strips have a coefficient for the added mass at the end
+    np.testing.assert_allclose(y["frequency"][0, :5], x["frequency"][0, :5], rtol=0.03)
+    t = turbine("VolturnUS-S", outer_column=5165.3)
+    t.cases = [Case(0.01, status="parked")]
+    c = Floating(t, panel_settings=dict(panel=4.0), panels=True, **COARSE)
+    assert 1 / c.run()["frequency"][0, 5] == pytest.approx(20.4, rel=0.03)
+    # columns with panels, pontoons with strips
+    d = Floating(t, panel_settings=dict(panel=4.0), panels=["center", "outer"], **COARSE)
+    assert len(d.panels.which) == 4 and d.platform.added_mass[2, 2] > 0
+    with pytest.raises(ValueError, match="no member"):
+        Floating(t, panels="mast", **COARSE)

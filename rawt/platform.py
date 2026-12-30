@@ -99,6 +99,7 @@ class PlatformMember:
 
     def __init__(self, member, site, spacing=2.5, check=True):
         self.member, self.site = member, site
+        self.only_drag = False  # the other loads of the water come from the panel method
         self.covered = [False, False]  # ends that lie on or in another member have no added mass and drag of their own
         m = member
         self.s, self.n = np.asarray(m.s, float), len(m.s)
@@ -297,7 +298,11 @@ class PlatformMember:
                 size_of(np.array([ball(high) - ball(low)])))
         if not out["r"]:
             return Strips(**{k: np.zeros((0,) + shape, x.dtype) for k, shape in Strips.fields.items()})
-        return Strips(**{k: np.concatenate([np.asarray(y, x.dtype) for y in v]) for k, v in out.items()})
+        out = {k: np.concatenate([np.asarray(y, x.dtype) for y in v]) for k, v in out.items()}
+        if self.only_drag:
+            for k in ("sides", "ends", "added", "face", "radius"):
+                out[k] = np.zeros_like(out[k])
+        return Strips(**out)
 
 
 def added_mass(strips):
@@ -321,12 +326,14 @@ class Platform:
     added_mass : (6, 6)
     """
 
-    def __init__(self, turbine, spacing=2.5, members=None, check=True):
+    def __init__(self, turbine, spacing=2.5, members=None, check=True, only_drag=()):
         members = turbine.part("platform") if members is None else members
         if not members:
             raise ValueError("the turbine has no platform")
         self.turbine, self.site = turbine, turbine.site
         self.members = [PlatformMember(m, turbine.site, spacing, check) for m in members]
+        for i in only_drag:
+            self.members[i].only_drag = True
         inside = []
         for a in self.members:
             for k in (0, 1):

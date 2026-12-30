@@ -11,6 +11,7 @@ from . import sea, statistics
 from .aero import cross_matrix
 from .fixed import Fixed
 from .mooring import MooringLines, rotation
+from .panels import PanelMethod
 from .platform import Platform, PlatformMember, Strips, buoyancy_stiffness, cross_matrix_of, point_mass
 from .response import Response
 
@@ -46,6 +47,14 @@ class FloatingResponse(Response):
         To[:3, 3:] = -cross_matrix(-T.model.get("xyz")[0])  # motion of the origin from that of the foot
         ff = np.ix_(range(len(w)), foot, foot)
         A[ff] += To.T @ s["stiffness"] @ To
+        panels = s["panels"]
+        if panels is not None:
+            self._between = by_a, by_b, by_x = panels.interpolation(w)
+            self._heading = [int(np.argmin(np.abs(panels.headings - x.heading))) for x in self.sea.waves]
+            a = np.tensordot(by_a, panels.added_mass, 1) - panels.added_mass[0]
+            A[ff] += To.T @ (1j * w[:, None, None] * np.tensordot(by_b, panels.damping, 1) - w[:, None, None] ** 2 * a) @ To
+            for j, k in enumerate(self._heading):
+                P[:, foot, 6 + len(T.dry) + j] += by_x @ panels.excitation[:, k] @ To
         strips, waves, n = s["strips"], self.sea.waves, len(s["strips"])
         first = 6 + len(T.dry)
         U = np.zeros((len(w), n, 3, len(waves)), complex)  # velocity of the water along the axes of the strips
@@ -289,14 +298,24 @@ class FloatingResponse(Response):
             G = P @ np.swapaxes(sums, 0, 1)  # (strip, 3, 25)
             by_sides, by_ends, by_face, by_radius = G[:, :, 3:6], G[:, :, 6:9], G[:, :, 9], np.einsum("nii->n", G[:, :, 13:16])
             by_r += np.einsum("bnc,dcb->nd", sums[3:, :, 10:13], EPS) + np.einsum("niid->nd", G[:, :, 16:].reshape(n, 3, 3, 3))
-            yield weights, dict(drag=g * T.length), dict(stiffness=-np.einsum("wra,wrb->ab", Yo, Xo).real, strips=dict(
+            more = dict(stiffness=-np.einsum("wra,wrb->ab", Yo, Xo).real, strips=dict(
                 r=by_r, axes=by_axes, drag=by_half, sides=by_sides, ends=by_ends, face=by_face, radius=by_radius))
+            if self.state["panels"] is not None:
+                panels, (by_a, by_b, by_x) = self.state["panels"], self._between
+                pair = np.einsum("wra,wrb->wab", Yo, Xo)
+                mass = np.tensordot(by_a.T, w[:, None, None] ** 2 * pair.real, 1)
+                mass[0] -= np.tensordot(w**2, pair.real, 1)
+                force = np.zeros((len(panels.omega), len(panels.headings), 6), complex)
+                for j, k in enumerate(self._heading):
+                    force[:, k] += by_x.T @ np.einsum("wra,wr->wa", Yo, Vs[:, :, first + j])
+                more["panels"] = mass, np.tensordot(by_b.T, w[:, None, None] * pair.imag, 1), force
+            yield weights, dict(drag=g * T.length), more
 
 
 class Floating(Fixed):
     """Response of a floating turbine in its load cases.
 
-    The platform is rigid.  Its loads in waves come from strip theory: Morison's equation, the pressure on the ends of the members, and the correction of
+    The platform is rigid.  Its loads in waves come from strip theory unless `panels` is given: Morison's equation, the pressure on the ends of the members, and the correction of
     MacCamy and Fuchs for members with the option `diffraction`.  Drag is linearized with the motion in all waves and wind.  The moorings are elastic catenaries
     without dynamics, linearized at the mean position.  The mean position includes large offsets on the moorings; the drift by waves is left out.
 
@@ -306,6 +325,11 @@ class Floating(Fixed):
         of the tower, as a fraction of critical damping.  It does not act on the slow motions of the platform, below 0.07 Hz
     spacing : float
         largest length (m) of strips of the members
+    panels : bool or list of str
+        members with loads from the panel method (needs pyHAMS 2) instead of strip theory, and with strips only for the drag.  True: those with this flag in the
+        input, or all if none has it; or the first letters of their names.  By default only strips are used
+    panel_settings : dict
+        arguments of `rawt.panels.PanelMethod`: panel, omega
 
     Ballast without a density is sea water, of the amount that keeps the platform at its draft: `fill` is the filled fraction of its space.
     """
@@ -313,8 +337,8 @@ class Floating(Fixed):
     supports = ("floating",)
     n_frequencies = 8  # six of the platform, and two of the tower
 
-    def __init__(self, turbine, damping=0.01, frequencies=None, spacing=2.5, **options):
-        self.spacing = spacing
+    def __init__(self, turbine, damping=0.01, frequencies=None, spacing=2.5, panels=False, panel_settings=None, **options):
+        self.spacing, self._panel_names, self._panel_settings = spacing, panels, panel_settings or {}
         damping = damping if np.ndim(damping) else [(0.07, 0.0), (0.15, damping)]
         if frequencies is None:
             frequencies = floating_grid()
@@ -329,10 +353,26 @@ class Floating(Fixed):
         self.members = t.part("platform")
         if any(b[2] is None for m in self.members for b in m.ballast):
             self._trim()
-        self.platform = Platform(t, self.spacing, self.members)
+        which = self._panel_members()
+        self.platform = Platform(t, self.spacing, self.members, only_drag=which)
+        headings = [w.heading for c in t.cases for w in c.waves]
+        self.panels = PanelMethod(self.platform, which, headings, **self._panel_settings) if which else None
         self.tower.more_interface = np.arange(2, 6)  # together with x and y, all motions of the foot
         self.diffraction = np.concatenate([np.full(n, m.member.diffraction and m.member.circular) for n, m in zip(self.platform.counts, self.platform.members)])
         self.balance()
+
+    def _panel_members(self):
+        chosen = self._panel_names
+        if not chosen:
+            return []
+        wet = [i for i, m in enumerate(self.members) if m.ends[:, 2].min() < 0]
+        if chosen is True:
+            return [i for i in wet if self.members[i].panels] or wet
+        chosen = [chosen] if isinstance(chosen, str) else list(chosen)
+        for x in chosen:
+            if not any(self.members[i].name.startswith(x) for i in wet):
+                raise ValueError("no member in the water has a name that starts with {}".format(x))
+        return [i for i in wet if self.members[i].name.startswith(tuple(chosen))]
 
     def _trim(self):
         """Fill all spaces for variable ballast with sea water to the same fraction of their height, so that the platform keeps its draft."""
@@ -366,7 +406,7 @@ class Floating(Fixed):
         self.K0 = K0 = 0.5 * (K0 + K0.T)
         K = P.buoyancy_stiffness() + K0 + (0.0 if self.turbine.platform_stiffness is None else self.turbine.platform_stiffness)
         x = T.model.get("node_matrix")
-        x[-1, 3:39], x[-1, 39:] = K.ravel(), P.added_mass.ravel()
+        x[-1, 3:39], x[-1, 39:] = K.ravel(), (P.added_mass + (self.panels.added_mass[0] if self.panels else 0.0)).ravel()
         T.model.set("node_matrix", x)
         up = site.rho_water * site.gravity * P.volume
         fixed = np.array([0, 0, up[0], up[2], -up[1], 0])
@@ -399,7 +439,7 @@ class Floating(Fixed):
             if abs(X[2]) > 0.5 and q == 0:
                 warnings.warn("the platform rests {:.2f} m from its position in the input; its loads in waves are those of the input".format(X[2]))
             self.mean.append(X)
-            self.states.append(dict(stiffness=Km - K0, strips=P.strips, diffraction=self.diffraction))
+            self.states.append(dict(stiffness=Km - K0, strips=P.strips, diffraction=self.diffraction, panels=self.panels))
 
     # ---- design and derivatives ----
     @property
@@ -455,6 +495,8 @@ class Floating(Fixed):
         if self.fill is not None:
             x = self._refill(x)
         self.platform.set(x)
+        if self.panels:
+            self.panels.set(self.platform.x)
         self.balance()
         self._result = None
 
@@ -571,6 +613,13 @@ class Floating(Fixed):
             shape = Strips.fields
             strips = {k: np.array([np.zeros((len(P.strips),) + shape[k]) if x is None else x["strips"][k] for x in extra]) for k in next(x for x in extra if x is not None)["strips"]}
         by_platform = P.reverse(moments=by_moments, volume=by_water[:, :4], plane=by_water[:, 4:], added_mass=M.reshape(-1, 6, 6), strips=strips)
+        if self.panels:
+            a, b, x = (np.zeros((count,) + y.shape, y.dtype) for y in (self.panels.added_mass, self.panels.damping, self.panels.excitation))
+            for i, e in enumerate(extra):
+                if e is not None:
+                    a[i], b[i], x[i] = e["panels"]
+            a[:, 0] += M.reshape(-1, 6, 6)
+            by_platform = by_platform + self.panels.reverse(a, b, x)
         rows = np.concatenate((rows, by_platform, by_lines), axis=1)
         return rows if self.fill is None else self._by_fill(rows)
 

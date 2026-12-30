@@ -12,7 +12,7 @@ license = "Apache-2.0"
 license-files = ["LICENSE"]
 dependencies = ["numpy", "scipy", "pyyaml", "openmdao"]
 
-# gradframe and CCBlade 2 are not on PyPI yet: install them from their repositories
+# gradframe, CCBlade 2 and pyHAMS 2 (optional, for the panel method) are not on PyPI yet: install them from their repositories
 
 [project.optional-dependencies]
 floating = ["moorpy>=1.3.0"]
