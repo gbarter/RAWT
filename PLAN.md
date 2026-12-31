@@ -235,12 +235,12 @@ Each stage ends with working examples, checked derivatives, validation and docum
 Stage 1 is written for tower design: `rawt.fixed`, OpenMDAO components, `examples/optimize_tower.py`, and the comparison with OpenFAST
 in `docs/validation.md`. Open: derivatives with respect to the blades, wind from the side, flexible blades.
 Stage 2 is written: waves, linearized drag with derivatives, soil springs, `examples/optimize_monopile.py`. The comparison
-with OpenFAST for the IEA 15 MW monopile is in `docs/validation.md`. Open: currents, side-side response at 8 m/s, the second order speed filter of ROSCO,
+with OpenFAST for the IEA 15 MW monopile is in `docs/validation.md`. Open: currents, side-side response at 8 m/s,
 and comparisons with OpenFAST for a pile in soil and for the IEA 10 and 22 MW turbines.
 Stage 3 is written: `rawt.floating` has a rigid platform (mass, hydrostatics, strip theory), catenary moorings and the mean position, and agrees with
 RAFT for the OC3 spar and the VolturnUS-S in waves. The derivatives with respect to tower, platform, ballast and moorings are exact;
-`examples/optimize_floating.py` uses them. The comparison with OpenFAST in wind and waves is in `docs/validation.md`. Open: side-side loads below rated power, slow changes of the rotor speed above it, the second order speed filter,
-currents, drag of the mooring lines, lines with several segments, and flexible platforms.
+`examples/optimize_floating.py` uses them. The comparison with OpenFAST in wind and waves is in `docs/validation.md`. Open: side-side loads below rated power,
+currents, dynamics of the mooring lines, lines with several segments, and flexible platforms.
 Stage 4 is written: pyHAMS 2 has the radiation and excitation solver for deep and finite water, and panel meshes of joined members, with derivatives; `Floating(turbine, panels=True)`
 uses it. Open: pressures on the hull.
 Strip theory stays the default: it needs no further package, takes a fraction of the time, and is good for spars and for the slow motions in wind. Platforms with large pontoons or

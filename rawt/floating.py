@@ -19,6 +19,7 @@ from .response import Response
 from .slender import FIELDS, SlenderForces
 
 DEG = np.pi / 180
+N_DRAG = MooringLines.N_DRAG
 EPS = np.zeros((3, 3, 3))  # EPS[i, a, d] v_a r_d is the cross product of v and r
 EPS[0, 1, 2] = EPS[1, 2, 0] = EPS[2, 0, 1] = 1.0
 EPS[0, 2, 1] = EPS[2, 1, 0] = EPS[1, 0, 2] = -1.0
@@ -64,11 +65,11 @@ class FloatingResponse(Response):
             A[ff] += To.T @ (1j * w[:, None, None] * np.tensordot(by_b, panels.damping, 1) - w[:, None, None] ** 2 * a) @ To
             for j, k in enumerate(self._heading):
                 P[:, foot, self.first + j] += by_x @ panels.excitation[:, k] @ To
-        strips, waves, n = s["strips"], self.sea.waves, len(s["strips"])
-        first = self.first
+        strips, waves, lines = s["strips"], self.sea.waves, s["more_drag"]
+        first, n = self.first, len(strips) + len(lines[0])  # the points of the mooring lines follow the strips
         U = np.zeros((len(w), n, 3, len(waves)), complex)  # velocity of the water along the axes of the strips
         if len(waves):
-            coefficient = np.ones((len(w), n), complex)
+            coefficient = np.ones((len(w), len(strips)), complex)
             c = s["diffraction"]
             coefficient[:, c] = 0.5 * sea.diffraction(self.sea.k[:, None] * strips.radius[c])
             for j, wave in enumerate(waves):
@@ -78,14 +79,15 @@ class FloatingResponse(Response):
                 F = 1j * w[:, None, None] * (coefficient[..., None] * np.einsum("nij,wnj->wni", strips.sides, u) + np.einsum("nij,wnj->wni", strips.ends, u))
                 F = F + p[..., None] * strips.face
                 P[:, foot, first + j] += np.concatenate((F.sum(axis=1), np.cross(strips.r, F).sum(axis=1)), axis=1) @ To
-                U[..., j] = np.einsum("nai,wni->wna", strips.axes, u)
+                U[:, :len(strips), :, j] = np.einsum("nai,wni->wna", strips.axes, u)
         # motion of the origin without drag, and its change by forces there
         H = R @ np.linalg.inv(np.eye(len(A[0])) + A @ R)
         Hff = To @ H[ff] @ To.T
         x0 = To @ (H[:, foot] @ P)
-        G = np.concatenate((strips.axes, np.cross(strips.r[:, None, :], strips.axes)), axis=2)  # velocity along the axes from that of the origin
+        # velocity along the axes from that of the origin
+        G = np.concatenate((np.concatenate((strips.axes, np.cross(strips.r[:, None, :], strips.axes)), axis=2), lines[0]))
         iw = 1j * w[:, None, None]
-        half = strips.drag
+        self.half = half = np.concatenate((strips.drag, lines[1]))
         cross = np.sqrt(half[:, 0] * half[:, 1])
         b, Bs = np.zeros((n, 4)), np.zeros((n, 3, 3))
         weight, S = self.weight, self.S
@@ -132,7 +134,8 @@ class FloatingResponse(Response):
             return self._shared
         s, T, w, strips = self.state, self.tower, self.w, self.state["strips"]
         waves, n, first, site = self.sea.waves, len(strips), self.first, T.turbine.site
-        nw, J = len(w), len(waves)
+        nw, J, lines = len(w), len(waves), s["more_drag"][0]
+        still = np.zeros((nw, len(lines), 3))  # the water at the mooring lines
         out = {}
         # velocity of the water and pressure of each wave (wave, w, strip, 4), and their derivatives with respect to the position
         kin = [sea.kinematics(w, self.sea.k, strips.r, x.heading * DEG, site.depth, site.rho_water, site.gravity, derivative=True) for x in waves]
@@ -143,7 +146,8 @@ class FloatingResponse(Response):
             y, dy = sea.diffraction(self.sea.k[:, None] * strips.radius[at], derivative=True)
             c[:, at], dc[:, at] = 0.5 * y, 0.5 * dy * self.sea.k[:, None]
         out["c"], out["dc"] = c, dc
-        P = out["P"] = np.concatenate((np.broadcast_to(np.eye(3), (n, 3, 3)), -cross_matrix_of(strips.r)), axis=2)  # motion of a strip from that of the origin
+        P = np.concatenate((np.broadcast_to(np.eye(3), (n, 3, 3)), -cross_matrix_of(strips.r)), axis=2)  # motion of a strip from that of the origin
+        everywhere = out["P"] = np.concatenate((P, lines))
         h, y = self.platform()
         out["y"] = y
         out["compliance"] = Hc = y @ self.Phi_I[self.foot].T @ self.To.T
@@ -153,9 +157,10 @@ class FloatingResponse(Response):
         Xw = h[:, :, :first] @ A  # x S x^H
         out["Cx"] = Cx = np.einsum("w,wij->ij", weight * w**2, Xw).real
         out["S"] = S = [self.S[:, first + j, first + j].real for j in range(J)]
-        V = out["V"] = [out["wave"][j][..., :3] - iw[:, None, None] * np.einsum("nia,wa->wni", P, h[:, :, first + j]) for j in range(J)]
+        V = out["V"] = [np.concatenate((out["wave"][j][..., :3], still), axis=1) - iw[:, None, None] * np.einsum("nia,wa->wni", everywhere, h[:, :, first + j]) for j in range(J)]
+        out["motion"] = Cx + sum(np.einsum("w,wa,wb->ab", weight * w**2 * S[j], h[:, :, first + j], h[:, :, first + j].conj()).real for j in range(J))
         # covariance of the relative velocity in global axes, and its derivative with respect to the position
-        C3 = np.einsum("nia,ab,njb->nij", P, Cx, P)
+        C3 = np.einsum("nia,ab,njb->nij", everywhere, Cx, everywhere)
         gamma = np.zeros((n, 3, 3, 3))
         # d(P Cx P^T) / dr: P_i,3+a changes by e_iad dr_d
         gamma += 2 * np.einsum("nia,ab,jbd->nijd", P, Cx[:, 3:], EPS)
@@ -164,10 +169,10 @@ class FloatingResponse(Response):
             v = (weight * S[j])[:, None, None] * V[j].conj()
             C3 += np.einsum("wni,wnj->nij", v, V[j]).real
             slope = out["slope"][j][:, :, :3] - iw[:, None, None, None] * np.einsum("jbd,wb->wjd", EPS, theta[j])[:, None]
-            gamma += 2 * np.einsum("wni,wnjd->nijd", v, slope, optimize=True).real
+            gamma += 2 * np.einsum("wni,wnjd->nijd", v[:, :n], slope, optimize=True).real
         out["C3"], out["gamma"] = C3, gamma
         # change of the covariance (its four values in the axes of each strip) with the linearized drag b
-        a, half = strips.axes, strips.drag
+        a, half, P, n = self._axes(), self.half, everywhere, len(everywhere)
         cross = np.sqrt(half[:, 0] * half[:, 1])
         Pa = np.einsum("nki,nia->nka", a, P)  # along the axes
         M = np.zeros((n, 3, 3, n, 3, 3))  # C_n,ij by B_m,kl: 2 Re sum of -i w weight (P_n Hc P_m^T)_ik (V_m S V_n^H)_lj
@@ -198,12 +203,17 @@ class FloatingResponse(Response):
         self._shared = out
         return out
 
+    def _axes(self):
+        """Axes of the strips, and of the points of the mooring lines, whose motion is given along their axes."""
+        lines = len(self.state["more_drag"][0])
+        return np.concatenate((self.state["strips"].axes, np.broadcast_to(np.eye(3), (lines, 3, 3))))
+
     def _wave_table(self):
         """For each wave all factors of the motion of a strip in the derivatives of its loads: (w, 25 n), real and minus imaginary parts below each other."""
         z, strips, w, a = self._prepare(), self.state["strips"], self.w, self.state["strips"].axes
         if "table" not in z:
             iw, c = 1j * w[:, None, None], z["c"][..., None]
-            z["Bg"] = Bg = np.einsum("nki,nkl,nlj->nij", a, self.strip_drag, a)
+            z["Bg"] = Bg = np.einsum("nki,nkl,nlj->nij", a, self.strip_drag[:len(strips)], a)
             z["table"] = []
             for y, slope in zip(z["wave"], z["slope"]):
                 u, p = y[..., :3], y[..., 3:]
@@ -219,20 +229,26 @@ class FloatingResponse(Response):
     def _drag_weights(self, motion, sums):
         """Weights (n, 3, 3) of the drag matrices in global axes.  motion: (6, 6), sums: products of the motion of the origin and the velocity (6, n, 3)."""
         P = self._prepare()["P"]
-        return P @ (motion @ np.swapaxes(P, 1, 2) + np.swapaxes(sums, 0, 1))
+        out = P @ motion @ np.swapaxes(P, 1, 2)
+        n = sums.shape[1]
+        out[:n] += P[:n] @ np.swapaxes(sums, 0, 1)
+        return out
 
     def adjoint(self, h, y, v, seeds, bending, motions=None):
         """As `Response.adjoint`.  The last item is a dictionary with weights of the change of the mooring stiffness at the origin, of the strips, of the panel
-        method, and of the tables of slow forces if they change with the design.
+        method, and of the tables of slow forces if they change with the design; and derivatives by the drag of the mooring lines with respect to the mean position and
+        the lines.
 
         motions: (count, w, 6, wave), weights of the motions of the origin by the waves, instead of all other arguments
         """
         T, w, name = self.tower, self.w, "case{}.".format(self.case)
         z = self._prepare()
-        strips, a, half = self.state["strips"], self.state["strips"].axes, self.state["strips"].drag
+        strips, everywhere, half, lines = self.state["strips"], self._axes(), self.half, self.state["more_drag"]
+        a = strips.axes
         n, nd, J = len(strips), len(T.dry), len(self.sea.waves)
         first, iw = self.first, 1j * w
-        P, b = z["P"], self.drag_factors
+        n_all, every, b = len(everywhere), z["P"], self.drag_factors
+        P = every[:n]
         cross = np.sqrt(half[:, 0] * half[:, 1])
         if motions is None:
             q = 2 * self.weight[:, None] * (self.f[:, None] ** np.array(statistics.ORDERS) @ seeds)
@@ -241,7 +257,7 @@ class FloatingResponse(Response):
         to = self.Phi_I[self.foot].T @ self.To.T  # modes -> motion of the origin
         share_x, share_y = self._share[:, :, T.dry]
         table, Bg = self._wave_table(), z["Bg"]
-        local = lambda W: np.einsum("nki,nij,nlj->nkl", a, W, a)
+        local = lambda W: np.einsum("nki,nij,nlj->nkl", everywhere, W, everywhere)
 
         def with_waves(Y, V, columns=slice(None)):
             """Sums over frequencies and waves of the motion of the origin, for adjoint motions Y (w, r, 6) and loads V (w, r, load), times the table (6, n, 25)."""
@@ -267,21 +283,22 @@ class FloatingResponse(Response):
             D = np.einsum("w,wra,wrb->ab", -iw, Yo, Xo).real
             W = local(self._drag_weights(D, with_waves(Yo, Vs, slice(0, 3))))
             gb = np.stack((half[:, 0] * W[:, 0, 0], half[:, 1] * W[:, 1, 1], cross * (W[:, 0, 1] + W[:, 1, 0]), half[:, 2] * W[:, 2, 2]), axis=1)
-            mu = (gb.ravel() @ z["by_drag"]).reshape(n, 4)
-            L = np.zeros((n, 3, 3))  # weights of the covariance of the relative velocity, along the axes and then in global axes
+            mu = (gb.ravel() @ z["by_drag"]).reshape(n_all, 4)
+            L = np.zeros((n_all, 3, 3))  # weights of the covariance of the relative velocity, along the axes and then in global axes
             L[:, 0, 0], L[:, 1, 1], L[:, 2, 2] = mu[:, 0], mu[:, 1], mu[:, 3]
             L[:, 0, 1] = L[:, 1, 0] = 0.5 * mu[:, 2]
-            Lg = np.einsum("nki,nkl,nlj->nij", a, L, a)
-            by_axes = 2 * np.einsum("nkl,nij,nlj->nki", L, z["C3"], a)
-            by_r = np.einsum("nij,nijd->nd", Lg, z["gamma"])
+            Lg = np.einsum("nki,nkl,nlj->nij", everywhere, L, everywhere)
+            by_axes = 2 * np.einsum("nkl,nij,nlj->nki", L[:n], z["C3"][:n], a)
+            by_r = np.einsum("nij,nijd->nd", Lg[:n], z["gamma"])
+            by_lines = 2 * Lg[n:] @ every[n:] @ z["motion"]
             # that covariance changes with the motion of the origin: six more pairs of adjoint and response
-            P6 = np.einsum("nia,nij,njb->ab", P, Lg, P)
+            P6 = np.einsum("nia,nij,njb->ab", every, Lg, every)
             scale = (2 * self.weight * w**2)[:, None, None]
             X6 = scale * (z["wind_motion"] @ P6)
             V6 = np.zeros((len(w), 6, first + J), complex)
             V6[:, :, :first] = np.swapaxes(scale * (z["wind_load"] @ P6), 1, 2)
             for j in range(J):
-                V6[:, :, first + j] = (-2 * iw * self.weight * z["S"][j])[:, None] * np.einsum("nia,nij,wnj->wa", P, Lg, z["V"][j].conj(), optimize=True)
+                V6[:, :, first + j] = (-2 * iw * self.weight * z["S"][j])[:, None] * np.einsum("nia,nij,wnj->wa", every, Lg, z["V"][j].conj(), optimize=True)
             X6 = X6 + self.Y[:, :, first:] @ np.swapaxes(V6[:, :, first:], 1, 2)
             Ys, Xs, Vs = np.concatenate((Ys, z["y"]), axis=1), np.concatenate((Xs, np.swapaxes(X6, 1, 2)), axis=1), np.concatenate((Vs, V6), axis=1)
             # weights of the matrices of the tower
@@ -310,7 +327,8 @@ class FloatingResponse(Response):
             D = np.einsum("w,wra,wrb->ab", -iw, Yo, Xo).real
             sums = with_waves(Yo, Vs)
             W = self._drag_weights(D, sums[:, :, :3])
-            by_axes += np.einsum("nkl,nij,nlj->nki", self.strip_drag, W + np.swapaxes(W, 1, 2), a)
+            by_axes += np.einsum("nkl,nij,nlj->nki", self.strip_drag[:n], (W + np.swapaxes(W, 1, 2))[:n], a)
+            by_lines += self.strip_drag[n:] @ every[n:] @ (D + D.T)
             W = local(W)
             both = W[:, 0, 1] + W[:, 1, 0]
             ratio = np.sqrt(half[:, 1] / np.where(half[:, 0] > 0, half[:, 0], 1.0)), np.sqrt(half[:, 0] / np.where(half[:, 1] > 0, half[:, 1], 1.0))
@@ -320,7 +338,11 @@ class FloatingResponse(Response):
             by_sides, by_ends, by_face, by_radius = G[:, :, 3:6], G[:, :, 6:9], G[:, :, 9], np.einsum("nii->n", G[:, :, 13:16])
             by_r += np.einsum("bnc,dcb->nd", sums[3:, :, 10:13], EPS) + np.einsum("niid->nd", G[:, :, 16:].reshape(n, 3, 3, 3))
             more = dict(stiffness=-np.einsum("wra,wrb->ab", Yo, Xo).real, strips=dict(
-                r=by_r, axes=by_axes, drag=by_half, sides=by_sides, ends=by_ends, face=by_face, radius=by_radius))
+                r=by_r, axes=by_axes, drag=by_half[:n], sides=by_sides, ends=by_ends, face=by_face, radius=by_radius))
+            m = len(lines[2])
+            if m:
+                points = (np.einsum("nia,niak->nk", by_lines[:m], lines[2]) + np.einsum("ni,nik->nk", by_half[n:n + m], lines[3])).reshape(-1, N_DRAG, 16).sum(axis=1)
+                more["lines"] = np.concatenate((points[:, :6].sum(axis=0), points[:, 6:].ravel()))
             if self.state["panels"] is not None:
                 panels, (by_a, by_b, by_x) = self.state["panels"], self._between
                 pair = np.einsum("wra,wrb->wab", Yo, Xo)
@@ -340,7 +362,7 @@ class Floating(Fixed):
 
     The platform is rigid.  Its loads in waves come from strip theory unless `panels` is given: Morison's equation, the pressure on the ends of the members, and the correction of
     MacCamy and Fuchs for members with the option `diffraction`.  Drag is linearized with the motion in all waves and wind.  The moorings are elastic catenaries
-    without dynamics, linearized at the mean position.  The mean position includes large offsets on the moorings, and the drift by waves if `slow_forces`
+    with drag but without inertia, linearized at the mean position.  The mean position includes large offsets on the moorings, and the drift by waves if `slow_forces`
     is given.
 
     Parameters are those of `Fixed`, and
@@ -359,13 +381,17 @@ class Floating(Fixed):
         the water; the motions in them are those around the mean position without drift.  Or a file in the format of WAMIT (.12d, .10d) made for this platform,
         or a table, which do not change with the design
 
+    line_drag : bool
+        drag of the mooring lines, with the coefficients `transverse_drag` and `tangential_drag` of their types; see `MooringLines.drag`
+
     Ballast without a density is sea water, of the amount that keeps the platform at its draft: `fill` is the filled fraction of its space.
     """
 
     supports = ("floating",)
     n_frequencies = 8  # six of the platform, and two of the tower
 
-    def __init__(self, turbine, damping=0.01, frequencies=None, spacing=2.5, panels=False, panel_settings=None, slow_forces=None, **options):
+    def __init__(self, turbine, damping=0.01, frequencies=None, spacing=2.5, panels=False, panel_settings=None, slow_forces=None, line_drag=True, **options):
+        self._line_drag = line_drag
         self._slow, self._seas = None if slow_forces is False else slow_forces, None
         self.copies = 2 if self._slow is True else 1  # the second one without drift
         self.spacing, self._panel_names, self._panel_settings = spacing, panels, panel_settings or {}
@@ -524,7 +550,19 @@ class Floating(Fixed):
             if abs(X[2]) > 0.5 and q == 0:
                 warnings.warn("the platform rests {:.2f} m from its position in the input; its loads in waves are those of the input".format(X[2]))
             self.mean[q] = X
-            self.states[q] = dict(stiffness=Km - K0, strips=P.strips, diffraction=self.diffraction, panels=self.panels, slow=slow)
+            self.states[q] = dict(stiffness=Km - K0, strips=P.strips, diffraction=self.diffraction, panels=self.panels, slow=slow, more_drag=self._more_drag(X))
+
+    def _more_drag(self, X):
+        """Points of the mooring lines for drag, see `MooringLines.drag`, and the drag of the platform by its own velocity as six more points."""
+        motion, half, by_motion, by_half = np.zeros((0, 3, 6)), np.zeros((0, 3)), np.zeros((0, 3, 6, 16)), np.zeros((0, 3, 16))
+        if self._line_drag and self.lines and np.any(self.lines.drag_coefficients):
+            motion, half, by_motion, by_half = self.lines.drag(X, derivative=True)
+        own = self.turbine.platform_drag
+        if own is not None:
+            x, y = np.zeros((6, 3, 6)), np.zeros((6, 3))
+            x[range(6), 2, range(6)], y[:, 2] = 1.0, own
+            motion, half = np.concatenate((motion, x)), np.concatenate((half, y))
+        return motion, half, by_motion, by_half
 
     # ---- design and derivatives ----
     @property
@@ -725,6 +763,10 @@ class Floating(Fixed):
             F_Y, K_Y, F_x, K_x, K0_x = self._by_state(q)
             by_Y = by_Y + F @ F_Y + dK @ K_Y
             by_lines = F @ F_x + dK @ K_x + (K - dK + (F[:, :, None] * X).reshape(-1, 36)) @ K0_x
+        for i, x in enumerate(extra):
+            if x is not None and "lines" in x:
+                by_Y[i] += x["lines"][:6]
+                by_lines[i] += x["lines"][6:]
         if direct is not None:
             by_Y[:count] += direct[:, :6]
             by_lines[:count] += direct[:, 6:]

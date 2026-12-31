@@ -202,6 +202,7 @@ class Turbine:
     transition_mass: float = 0.0  # between tower and support
     point_masses: list = field(default_factory=list)  # (mass, position), for example a gravity foundation
     platform_stiffness: np.ndarray | None = None  # further stiffness (6, 6) at the origin
+    platform_drag: np.ndarray | None = None  # further drag of the platform at the origin for 1 m/s or 1 rad/s in each direction (6), by its own velocity only, as the diagonal of AddBQuad in HydroDyn
     source: str = ""
 
     def __post_init__(self):

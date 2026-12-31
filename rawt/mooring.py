@@ -94,6 +94,33 @@ def catenary(span, rise, L, w, EA, start=None):
     return f
 
 
+def shape(H, V, L, w, EA, s):
+    """How a line moves when the forces at its upper end change: derivatives (n, 2, 2) of the horizontal and vertical position of the points at
+    the lengths s from the anchor, which hang, with respect to H and V, their horizontal distance from the anchor, and the vertical force in them."""
+    asinh, root = np.arcsinh, lambda y: np.sqrt(1 + y**2)
+    Vs = V - w * (L - s)
+    b, rb = Vs / H, root(Vs / H)
+    J = np.empty((len(s), 2, 2), np.result_type(Vs, b))
+    x = H / w * asinh(b) + H * s / EA
+    J[:, 0, 0] = asinh(b) / w - b / (w * rb) + s / EA
+    J[:, 0, 1] = 1 / (w * rb)
+    J[:, 1, 0] = rb / w - b**2 / (w * rb)
+    J[:, 1, 1] = b / (w * rb) + Vs / (EA * w)
+    if np.real(V) >= np.real(w * L):  # the anchor carries a vertical force
+        a = (V - w * L) / H
+        ra = root(a)
+        x = x - H / w * asinh(a)
+        J[:, 0, 0] -= asinh(a) / w - a / (w * ra)
+        J[:, 0, 1] -= 1 / (w * ra)
+        J[:, 1, 0] -= ra / w - a**2 / (w * ra)
+        J[:, 1, 1] -= a / (w * ra) + (V - w * L) / (EA * w)
+    else:
+        x = x + L - V / w
+        J[:, 0, 1] -= 1 / w
+        J[:, 1, 0] -= 1 / w
+    return J, x, Vs
+
+
 class MooringLines:
     """All lines between anchors and the platform.
 
@@ -101,11 +128,12 @@ class MooringLines:
     """
 
     PER_LINE = 10
+    N_DRAG = 12  # points on each line for its drag
 
     def __init__(self, turbine):
         m, self.site = turbine.mooring, turbine.site
         points = {p["name"]: p for p in m.points}
-        rows, self.names = [], []
+        rows, self.names, self.drag_coefficients = [], [], []
         for line in m.lines:
             a, b = (points[k] for k in line["ends"])
             if a["type"] == "vessel":
@@ -118,6 +146,7 @@ class MooringLines:
                 anchor[2] = -self.site.depth
             rows.append(np.concatenate((anchor, b["location"], [line["length"], k["mass_density"], k["diameter"], k["stiffness"]])))
             self.names.append(line["name"])
+            self.drag_coefficients.append((k.get("transverse_drag", 0.0), k.get("tangential_drag", 0.0)))
         self.x = np.concatenate(rows)
         self._last = {}
 
@@ -178,6 +207,55 @@ class MooringLines:
             K += G.T @ k @ G
             K[3:, 3:] -= cross_matrix(F) @ cross_matrix(arm)  # the arm turns
         return K
+
+    def _drag(self, i, x, X):
+        d, site = x[10 * i:10 * i + 10], self.site
+        F, arm, f, S, e, span = self._line(i, x, X)
+        L, EA = d[6], d[9]
+        w = (d[7] - site.rho_water * np.pi / 4 * d[8] ** 2) * site.gravity
+        if np.iscomplexobj(f):
+            S = np.linalg.inv(profile(*f, L, w, EA)[1][:, :2])
+        hangs = f[1] / w if np.real(f[1]) < np.real(w * L) else L
+        at, part = np.polynomial.legendre.leggauss(self.N_DRAG)
+        J, distance, Vs = shape(*f, L, w, EA, L - hangs * 0.5 * (1 - at))
+        J = J @ S  # motion of the points in the plane of the line by span and rise
+        tension = np.sqrt(f[0] ** 2 + Vs**2)
+        c, s = f[0] / tension, Vs / tension  # of the angle of the line above the horizontal
+        side = np.array([-e[1], e[0]])
+        G = np.zeros((len(at), 3, 3), np.result_type(J, e))
+        for row, a, b in ((0, -s, c), (2, c, s)):  # normal to the line in its plane, and along it
+            G[:, row, :2] = (a * J[:, 0, 0] + b * J[:, 1, 0])[:, None] * e
+            G[:, row, 2] = a * J[:, 0, 1] + b * J[:, 1, 1]
+        G[:, 1, :2] = (distance / span)[:, None] * side  # the line turns about its anchor
+        across, along = self.drag_coefficients[i]
+        area = 0.5 * site.rho_water * d[8] * 0.5 * part * hangs
+        return G @ np.hstack((np.eye(3), -cross_matrix(arm))), area[:, None] * np.array([across, across, np.pi * along])
+
+    def drag(self, X, x=None, derivative=False):
+        """Points for the drag of the lines, with the platform in position X.
+
+        The lines are assumed to pass through positions of equilibrium when the platform moves.  This holds for the slow motions of the platform.  Without waves and
+        current the water does not move at the lines, and there is no motion on the sea floor.
+
+        Returns the motion (n, 3, 6) of the points by that of the platform (two directions normal to the line, and along it), and the drag for a
+        velocity of 1 m/s in these directions (n, 3), quadratic.  With `derivative` also the derivatives of both with respect to X and the 10 values of the line of each point, (n, 3, 6, 16) and
+        (n, 3, 16).
+        """
+        x = self.x if x is None else x
+        X = np.asarray(X)
+        lines = range(len(self.names))
+        out = [np.concatenate(y) for y in zip(*(self._drag(i, x, X) for i in lines))]
+        if not derivative:
+            return out
+        steps = []
+        for j in range(16):
+            dX, dx = np.zeros(6, complex), np.zeros((len(self.names), 10), complex)
+            if j < 6:
+                dX[j] = 1e-30j
+            else:
+                dx[:, j - 6] = 1e-30j
+            steps.append([np.concatenate(y).imag / 1e-30 for y in zip(*(self._drag(i, x + dx.ravel(), X + dX) for i in lines))])
+        return out + [np.stack(y, axis=-1) for y in zip(*steps)]
 
     def tensions(self, X, x=None):
         """Tension (N) at the fairlead of each line."""

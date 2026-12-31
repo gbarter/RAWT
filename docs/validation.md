@@ -131,7 +131,8 @@ inflow and unsteady airfoils. TurbSim wind of class B, JONSWAP waves (Hs 1.3, 2.
 after 300 s (waves only: 2000 s); fatigue and largest values are averages over pieces of 600 s. `tests/test_floating.py` checks these numbers.
 
 RAWT got four inputs from the OpenFAST model, because the example file differs from it: mass, center of mass and volume of the platform; the tower (1467 t instead of 1250 t);
-the drag (coefficients times 1.64, which gives the quadratic drag in surge of the OpenFAST model); and the gains and filters of the controller. In this table the tower of RAWT also has no twist and no shear deformation, as in
+the drag, which in the OpenFAST model is quadratic in the platform's own velocity (diagonal of `AddBQuad`, here `turbine.platform_drag`) instead of Morison's equation, and the drag coefficients of
+the mooring lines; and the gains and filters of the controller. In this table the tower of RAWT also has no twist and no shear deformation, as in
 ElastoDyn; what this changes is explained below.
 
 | Result | OpenFAST | Strips | Panels |
@@ -144,33 +145,36 @@ Ratios of RAWT to OpenFAST, strips / panels:
 
 | Wind (m/s) | surge, std. | heave, std. | pitch, std. | fore-aft moment, std. | fore-aft fatigue | fore-aft, largest | side-side, std. | side-side fatigue |
 |---|---|---|---|---|---|---|---|---|
-| waves only | 0.99 / 1.01 | 0.87 / 1.06 | 0.57 / 1.03 | 0.74 / 1.04 | 0.84 / 1.04 | 0.89 / 1.05 | | |
-| 8 | 0.97 / 0.96 | 0.84 / 0.95 | 1.02 / 1.02 | 1.04 / 1.04 | 1.11 / 1.11 | 1.16 / 1.16 | 1.15 / 1.16 | 1.15 / 1.13 |
-| 14 | 1.18 / 1.18 | 0.88 / 1.05 | 1.03 / 1.05 | 1.04 / 1.09 | 1.09 / 1.16 | 1.07 / 1.09 | 1.09 / 1.11 | 1.04 / 1.07 |
-| 20 | 1.05 / 1.07 | 0.81 / 1.00 | 0.94 / 0.97 | 0.95 / 1.10 | 0.97 / 1.13 | 0.91 / 1.00 | 1.01 / 1.03 | 0.97 / 1.01 |
+| waves only | 0.99 / 1.00 | 0.86 / 1.05 | 0.54 / 1.00 | 0.73 / 1.01 | 0.83 / 1.01 | 0.88 / 1.03 | | |
+| 8 | 0.96 / 0.95 | 0.84 / 0.94 | 1.01 / 1.02 | 1.04 / 1.04 | 1.11 / 1.11 | 1.16 / 1.16 | 1.14 / 1.15 | 1.14 / 1.11 |
+| 14 | 1.21 / 1.21 | 0.88 / 1.03 | 1.02 / 1.04 | 1.04 / 1.08 | 1.08 / 1.15 | 1.06 / 1.08 | 1.06 / 1.07 | 1.02 / 1.04 |
+| 20 | 1.19 / 1.19 | 0.81 / 0.98 | 0.94 / 0.97 | 0.95 / 1.09 | 0.97 / 1.11 | 0.91 / 0.99 | 0.98 / 0.98 | 0.94 / 0.96 |
 
 The moments are those at the foot of the tower. The statistical error of the reference is 4 to 9% for surge and pitch, 1 to 7% fore-aft, and 6 to 14% side-side.
 The mean surge agrees within 1.1 m, the mean pitch within 0.22 degrees, and the mean heave within 0.05 m.
-The standard deviation of the speed of the rotor is 1.04, 1.10 and 1.07 times that of OpenFAST at 8, 14 and 20 m/s.
+The standard deviation of the speed of the rotor is 1.04, 1.09 and 1.06 times that of OpenFAST at 8, 14 and 20 m/s.
 
 What the comparison showed:
 
 - **Strips or panels.** Strip theory is good for the slow motions in wind: its pitch and surge are as close as those of the panel method. In the band of the waves it is not good enough
-  for this platform with its large pontoons: pitch in waves is 43% too low, the tower moment 26% too low, and the period of heave 4 s too short. The panel method removes these differences. For
+  for this platform with its large pontoons: pitch in waves is 46% too low, the tower moment 27% too low, and the period of heave 4 s too short. The panel method removes these differences. For
   the OC3 spar the two methods agree within 3% in surge and pitch.
-- **Drag decides the slow surge.** With the coefficients of the example file the standard deviation of surge at 14 m/s was 50% too high; with the drag of the OpenFAST model it is 18%. Part of the
-  rest is the drag of the mooring lines, which RAWT leaves out: without it, surge in OpenFAST is 16% larger.
-- **Fore-aft loads are on the high side** with the panel method, by 4 to 16% for fatigue.
+- **Slow surge is 20% too high at 14 and 20 m/s.** Part of it is chance in the reference: averaged over the rotor, the slow wind (below 0.02 Hz) of its TurbSim files is 13% lower than in theory at 14 m/s, and 7% at 8 and
+  20 m/s. The thrust for a steady change of the wind agrees within 2%. More seeds would be needed to see the rest. Against rigid blades surge is 1.00 at 8 m/s with twelve seeds, 1.18 at 14 m/s and 1.21 at 20 m/s.
+- **The drag of the mooring lines matters.** Without it surge at 14 m/s is 24% larger in OpenFAST (three seeds, with an error of 11%) and 11% in RAWT. In waves of 6 m, see below, it lowers surge by 11% and pitch by 30% in both codes.
+- **Drag by relative velocity is much larger in waves.** Morison's equation with coefficients that give the same quadratic drag in surge has 11 to 16% less surge and pitch in waves of 6 m, because the water moves too.
+  This is a difference between the inputs, not between the codes, and Morison's equation is the more physical of the two.
+- **Fore-aft loads are on the high side** with the panel method, by 1 to 15% for fatigue.
 - **Twist of the tower raises side-side fatigue.** The tower of ElastoDyn cannot twist. In RAWT it does by default, like a real tower: the yaw moment of the rotor in turbulence twists it, and the
   nacelle, whose center of mass lies beside the axis, then pushes the tower sideways. With the torsional stiffness that belongs to the bending stiffness of this tower, side-side fatigue at the foot
   is 1.69, 1.36 and 1.22 times that of OpenFAST at 8, 14 and 20 m/s, instead of 1.08, 1.11 and 1.00 without twist (panels; both with the controller of the example file). OpenFAST with a tower of ElastoDyn on a floating platform is therefore
   not on the safe side for this load. The yaw moment itself agrees within about 10% with OpenFAST for the turbine on land at 14 and 20 m/s. For the monopile,
   where the pile of SubDyn does twist in OpenFAST, RAWT agrees in all bands of frequency at 14 and 20 m/s only with twist.
 - **Damping and frequency of the side-side mode** agree without twist: 0.52 Hz and 1.1 to 1.3% in RAWT, 0.52 Hz and 1.2 to 1.3% in a free decay in OpenFAST with rigid blades.
-- **Rigid blades.** Against OpenFAST with rigid blades, without dynamic inflow and unsteady airfoils, the ratios of the side-side fatigue are 0.76, 1.03 and 1.01, and those fore-aft 1.09, 1.05 and 1.03.
-- **Side-side at 8 m/s.** Against rigid blades RAWT's fatigue is 24% too low. Nearly all of this is in the roll of the platform (0.035 Hz): with the roll of OpenFAST it would be 3%. That roll differs much
-  between the four seeds, with moments of 14.8, 9.3, 14.5 and 9.0 MNm against 9.1 in RAWT, so more seeds are needed to tell whether there is a real difference. With a rigid, fixed tower and constant speed, all six loads
-  at the top of the tower agree in the frequencies of the tower mode within 10% or less in most bands; the slow changes of thrust (below 0.045 Hz) are 20 to 30% larger in RAWT, for a reason not known yet.
+- **Rigid blades.** Against OpenFAST with rigid blades, without dynamic inflow and unsteady airfoils, the ratios of the side-side fatigue are 0.82, 1.00 and 0.96, and those fore-aft 1.09, 1.05 and 1.03.
+- **Side-side at 8 m/s.** Against rigid blades, with twelve seeds, RAWT's side-side standard deviation is 9% and fatigue 18% (error 2%) too low. The roll of the platform (0.035 Hz) agrees: its moment is 10.2 MNm in OpenFAST, with
+  an error of 0.8 and single seeds between 5.5 and 14.8, and 9.0 in RAWT. What is missing is in the tower mode. With a rigid, fixed tower and constant speed, all six loads at the top of the tower agree within about
+  10% in most bands around the tower mode.
 - **The controller decides the speed of the rotor.** The pitch gains of the example file (from RAFT) are about 20% (proportional) and 40% (integral) lower than those of the OpenFAST model, and the file has no
   filters. With them the speed varied 1.5 times as much as in OpenFAST with rigid blades at 14 and 20 m/s. The gains alone do not help: ROSCO also filters the motion of the nacelle (low-pass at 0.213 rad/s, high-pass at 0.0104 rad/s), and
   without that filter the feedback excites the pitch mode of the platform, in OpenFAST too. With the gains and the filters the bands of frequency agree, also in the pitch of the blades and in the
@@ -183,16 +187,16 @@ Waves of 6 m and 10 s without wind, with the difference frequencies of second or
 
 | Result | OpenFAST | RAWT, first order only | RAWT, table of WAMIT | RAWT, computed |
 |---|---|---|---|---|
-| mean surge (m) | 2.28 | 0.43 | 2.35 | 2.16 |
-| surge, std. (m) | 1.28 | 0.47 | 1.22 | 1.16 |
-| heave, std. (m) | 0.52 | 0.49 | 0.63 | 0.61 |
-| pitch, std. (deg) | 0.62 | 0.34 | 0.61 | 0.60 |
-| fore-aft moment at the foot of the tower, std. (MNm) | 72 | 69 | 74 | 74 |
-| fore-aft fatigue (MNm) | 139 | 137 | 143 | 143 |
+| mean surge (m) | 2.28 | 0.43 | 2.35 | 2.29 |
+| surge, std. (m) | 1.28 | 0.47 | 1.31 | 1.31 |
+| heave, std. (m) | 0.52 | 0.49 | 0.55 | 0.54 |
+| pitch, std. (deg) | 0.62 | 0.33 | 0.62 | 0.62 |
+| fore-aft moment at the foot of the tower, std. (MNm) | 72 | 67 | 73 | 73 |
+| fore-aft fatigue (MNm) | 139 | 133 | 140 | 140 |
 
 - Slow forces decide the surge, the mean offset and the pitch in high waves, and hardly change the fatigue of the tower.
-- Newman's approximation alone, which only needs the mean drift, is good for surge (1.22 m) but not for pitch: 0.37 degrees, almost as without slow forces.
+- Newman's approximation alone, which only needs the mean drift, is good for surge but not for pitch, which is almost as small as without slow forces.
 - Slender-body theory alone misses most of the drift in surge, which comes from scattered waves. With the added mass of the input its slow pitch is 0.30 instead of 0.48 degrees; with that of
-  the panel method it is 0.48 to 0.49. So RAWT combines both: strips scaled to the panels, and the drift in surge and sway from the waves far away.
-- Heave is larger because the vertical drag of RAWT's input is about half of that in the OpenFAST model.
+  the panel method it is 0.48 to 0.49 (with Morison's drag). So RAWT combines both: strips scaled to the panels, and the drift in surge and sway from the waves far away.
+- Without drag of the mooring lines, surge is 1.43 m in OpenFAST and 1.46 m in RAWT, and pitch 0.88 and 0.92 degrees.
 - The largest values are those of a normal distribution. Slow drift has a longer tail, so extreme offsets are too low.

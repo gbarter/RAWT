@@ -224,6 +224,80 @@ def test_refused_input():
         MooringLines(t)
 
 
+@pytest.mark.parametrize("length", [850.0, 822.0])  # a part on the sea floor, and none at one anchor
+def test_drag_of_lines(length):
+    """The motion of points on the lines against the difference of two equilibria, and the drag of a line that moves sideways."""
+    t = turbine("VolturnUS-S")
+    for line in t.mooring.lines:
+        line["length"] = length
+    m = MooringLines(t)
+    X = np.array([18.0, 1.0, -0.3, 0.0, 0.0, 0.0])
+    motion, half, by_motion, by_half = m.drag(X, derivative=True)
+    F, arm, f, S, e, span = m._line(0, m.x, X)
+    L, density, diameter, EA = m.x[6:10]
+    w = (density - 1025 * np.pi / 4 * diameter**2) * 9.81
+    hangs = min(f[1] / w, L)
+    assert (hangs == L) == (length == 822.0)
+    s = L - hangs * 0.5 * (1 - np.polynomial.legendre.leggauss(m.N_DRAG)[0])
+
+    def points(X):
+        """Positions from the horizontal and vertical forces, integrated along the line."""
+        _, _, (H, V), _, e, _ = m._line(0, m.x, X)
+        z = np.linspace(0, 1, 4001)[:, None] * s
+        up = np.maximum(V - w * (L - z), 0)
+        T = np.hypot(H, up)
+        along, rise = (np.trapezoid(y * (1 / T + 1 / EA), z, axis=0) for y in (H * np.ones_like(up), up))
+        return np.column_stack((along[:, None] * e, rise)), np.column_stack((H / T[-1], up[-1] / T[-1]))
+
+    c, si = points(X)[1].T
+    axes = np.stack((np.column_stack((-si[:, None] * e, c)), np.tile([-e[1], e[0], 0], (len(s), 1)), np.column_stack((c[:, None] * e, si))), axis=1)
+    for i in range(6):
+        d = 1e-3 * np.eye(6)[i]
+        change = (points(X + d)[0] - points(X - d)[0]) / 2e-3
+        np.testing.assert_allclose(motion[:len(s), :, i], np.einsum("nij,nj->ni", axes, change), atol=2e-3 * max(1, np.abs(change).max()))
+    k = next(iter(t.mooring.line_types.values()))
+    assert half[:len(s), 0].sum() == pytest.approx(0.5 * 1025 * k["transverse_drag"] * diameter * hangs)
+    d = np.random.default_rng(0).normal(size=16) * np.append(np.full(6, 1e-5), 1e-6 * np.abs(m.x[:10]))
+    a, b = (m.drag(X + i * d[:6], m.x + i * np.append(d[6:], np.zeros(20))) for i in (1, -1))
+    for x, y, g in zip(a, b, (by_motion, by_half)):
+        np.testing.assert_allclose((x - y)[:len(s)], 2 * (g @ d)[:len(s)], atol=1e-6 * np.abs(g @ d).max())
+
+
+def test_drag_by_own_velocity():
+    """Drag of the platform in surge alone, against the damping of a linearized quadratic force."""
+    t = turbine("VolturnUS-S")
+    t.cases = [Case(0.1, turbulence=0.0, status="parked", waves=[Waves(4.0, 10.0)])]
+    for m in t.part("platform"):
+        m.Cd, m.Cd_axial, m.Cd_end = 0.0 * m.Cd, 0.0 * m.Cd_axial, 0.0 * m.Cd_end
+    t.platform_drag = np.array([9e5, 0, 0, 0, 0, 0])
+    a = Floating(t, line_drag=False)
+    a.run()
+    r = a.responses[0]
+    velocity = np.sqrt(np.sum(r.weight * (2 * np.pi * r.f)**2 * r.platform_spectrum[:, 0]))
+    expected = np.zeros((6, 6))
+    expected[0, 0] = 9e5 * np.sqrt(8 / np.pi) * velocity
+    np.testing.assert_allclose(r.drag, expected, rtol=1e-6, atol=1e-3)
+
+
+def test_derivatives_with_more_drag():
+    """Drag of the lines and of the platform by its own velocity, against finite differences."""
+    t = turbine("VolturnUS-S")
+    t.cases = [Case(14.0, turbulence="B", waves=[Waves(3.0, 9.0)])]
+    t.platform_drag = np.array([9e5, 9e5, 2e6, 1e10, 1e10, 4e10])
+    a = Floating(t, n_elements=5, n_azimuth=6)
+    J, design = a.derivatives(of=("platform_std",)), a.design
+    for name in ("mooring_length", "mooring_diameter", "mooring_fairlead"):
+        x = design[name]
+        d = 1e-4 * np.maximum(np.abs(x), 1.0) * np.random.default_rng(1).uniform(0.5, 1, x.shape)
+        values = []
+        for sign in (1, -1):
+            a.set(**{name: x + sign * d})
+            values.append(a.run()["platform_std"][0])
+        a.set(**{name: x})
+        slope = 0.5 * (values[0] - values[1])
+        np.testing.assert_allclose((J["platform_std", name] @ d)[0], slope, atol=2e-3 * np.abs(slope).max())
+
+
 # derivatives
 
 COARSE = dict(n_azimuth=6, n_elements=4, spacing=8.0, tower_shadow=False, frequencies=floating_grid(step=8e-4, coarse=4e-3, growth=1.1))
@@ -371,10 +445,11 @@ def as_in_openfast(cases, **options):
     for k, v in data["control"].items():
         setattr(t.control, k, np.array(v) if isinstance(v, list) else v)
     for m in t.part("platform"):
-        m.Cd = 1.637 * m.Cd
+        m.Cd, m.Cd_axial, m.Cd_end = 0.0 * m.Cd, 0.0 * m.Cd_axial, 0.0 * m.Cd_end
+    t.platform_drag = np.array(data["platform"]["quadratic_drag"])
+    for x in t.mooring.line_types.values():
+        x.update(data["line_drag"])
     a = Floating(t, n_azimuth=12, **options)
-    drag = a.platform.strips
-    assert np.einsum("ni,ni->", drag.drag, drag.axes[:, :, 0]**2) == pytest.approx(data["platform"]["quadratic_drag_surge"], rel=0.01)
     own, P = data["platform"], a.platform
     xx, z = own["inertia_yaw"] / 2, own["center_of_mass"]
     P.moments = np.diag([xx, xx, own["inertia_roll_pitch"] - xx + own["mass"] * z**2, own["mass"]])
@@ -396,7 +471,7 @@ def test_against_openfast(panels):
         c = data["cases"][U]
         mean, std = r["platform_mean"][q] * degrees, r["platform_std"][q] * degrees
         assert abs(mean[0] - c["motion_mean"][0]) < 1.2 and abs(mean[2] - c["motion_mean"][2]) < 0.08 and abs(mean[4] - c["motion_mean"][4]) < 0.25
-        limits = (0.22, 0.08, 0.10) if panels else (0.22, 0.20, 0.07 if U != "0" else 0.45)
+        limits = (0.22, 0.08, 0.10) if panels else (0.22, 0.20, 0.07 if U != "0" else 0.47)
         for i, limit in zip((0, 2, 4), limits):
             assert abs(std[i] / c["motion_std"][i] - 1) < limit, (U, i)
         if U != "0":
@@ -424,7 +499,7 @@ def test_slow_forces_against_openfast():
     a, data = as_in_openfast(["0"], panels=True, slow_forces=wamit())
     mean, std, moment = compare_slow(a, data)
     np.testing.assert_allclose(mean, 1, atol=0.06)
-    np.testing.assert_allclose(std, [1, 1.2, 1], atol=0.07)  # RAWT has less drag in heave
+    np.testing.assert_allclose(std, 1, atol=0.06)
     np.testing.assert_allclose(moment, 1, atol=0.08)
 
 
@@ -434,7 +509,7 @@ def test_computed_slow_forces():
     a, data = as_in_openfast(["0"], panels=True, slow_forces=True)
     mean, std, moment = compare_slow(a, data)
     np.testing.assert_allclose(mean, 1, atol=0.08)
-    np.testing.assert_allclose(std, [0.91, 1.17, 0.98], atol=0.04)
+    np.testing.assert_allclose(std, 1, atol=0.06)
     np.testing.assert_allclose(moment, 1, atol=0.08)
     own, table, wave = a.states[0]["slow"], wamit(), a.turbine.cases[0].waves[0]
     assert own.mean[0] == pytest.approx(table.mean(wave)[0], rel=0.1)
