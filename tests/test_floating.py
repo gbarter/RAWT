@@ -394,7 +394,8 @@ def test_derivatives(analysis, group):
     assert names
     rng = np.random.default_rng(3)
     d = {k: rng.normal(size=x[k].shape) * np.maximum(np.abs(x[k]), 0.5 if group == "ends" else 0.0) for k in names}
-    h = 1e-5 if group in ("mooring_anchor", "mooring_length") else 1e-4
+    # rounding errors of the dynamics of the lines need a larger step where the results are smooth
+    h = 1e-5 if group in ("mooring_anchor", "mooring_length") else 5e-4 if group in ("diameter", "thickness") else 1e-4
     hull = a.panels is not None and group in ("ends", "outer")
     if hull:  # corners must not move more than 5 mm, and the integrals over panels have small jumps where the rule changes with the distance
         h = 2e-5

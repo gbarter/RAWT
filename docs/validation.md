@@ -178,8 +178,9 @@ What the comparison showed:
   tower mode is at 0.52 Hz as in OpenFAST, instead of 0.53. Without them side-side fatigue at 8 m/s would be 20% higher. `line_dynamics=False` leaves them out.
 - **Rigid blades.** Against OpenFAST with rigid blades, without dynamic inflow and unsteady airfoils, with twelve seeds, the ratios of the side-side fatigue are 0.81, 0.98 and 0.96 (error 0.02 to 0.03), and those fore-aft 1.07, 1.03 and 0.99.
 - **Side-side at 8 m/s** remains 11% too low for the standard deviation and 19% for fatigue against rigid blades. The roll of the platform (0.035 Hz) contributes 10.2 MNm in OpenFAST, with an error of 0.8, and 8.5 in RAWT; the tower mode
-  (0.44 to 0.6 Hz) 5.8 (error 0.3) and 4.9. The vibration of the tower also depends on the changing speed of the rotor: its standard deviation is 7.0 MNm at 5 rpm and 3.3 at 6.5 rpm. Fatigue of such a changing vibration is
-  higher than that of a steady one with the same standard deviation, which RAWT assumes.
+  (0.44 to 0.6 Hz) 5.8 (error 0.3) and 4.9.
+  The method for fatigue is not the reason: the cycles counted in OpenFAST's signals give 0.99 (error 0.03) times the fatigue of steady random signals with the same spectrum, although the vibration of the tower changes with
+  the speed of the rotor.
 - **The controller decides the speed of the rotor.** The pitch gains of the example file (from RAFT) are about 20% (proportional) and 40% (integral) lower than those of the OpenFAST model, and the file has no
   filters. With them the speed varied 1.5 times as much as in OpenFAST with rigid blades at 14 and 20 m/s. The gains alone do not help: ROSCO also filters the motion of the nacelle (low-pass at 0.213 rad/s, high-pass at 0.0104 rad/s), and
   without that filter the feedback excites the pitch mode of the platform, in OpenFAST too. With the gains and the filters the bands of frequency agree, also in the pitch of the blades and in the
