@@ -1,5 +1,5 @@
 {
- "about": "IEA 15 MW turbine on the VolturnUS-S platform in OpenFAST 5.0.1 with ROSCO: MoorDyn, first-order loads from WAMIT, flexible blades, dynamic inflow, unsteady airfoils (TurbSim, Kaimal, class B, shear exponent 0.12). Records of 1200 s (waves only: 2000 s) after 300 s. Platform motion (surge, sway, heave in m; roll, pitch, yaw in degrees): mean and standard deviation. Bending moments at the foot of the tower in MNm: mean, standard deviation, damage equivalent range (slope 4, 1 Hz), and the mean of the largest value in 600 s. Controller of ROSCO in the units of rawt.Control; standard deviation of the speed of the rotor in rpm. The drag of the platform depends on its own velocity (diagonal of AddBQuad in HydroDyn).",
+ "about": "IEA 15 MW turbine on the VolturnUS-S platform in OpenFAST 5.0.1 with ROSCO: MoorDyn, first-order loads from WAMIT, flexible blades, dynamic inflow, unsteady airfoils (TurbSim, Kaimal, class B, shear exponent 0.12). Records of 1200 s (waves only: 2000 s) after 300 s. Platform motion (surge, sway, heave in m; roll, pitch, yaw in degrees): mean and standard deviation. Bending moments at the foot of the tower in MNm: mean, standard deviation, damage equivalent range (slope 4, 1 Hz), and the mean of the largest value in 600 s. Controller of ROSCO in the units of rawt.Control; standard deviation of the speed of the rotor in rpm. The drag of the platform depends on its own velocity (diagonal of AddBQuad in HydroDyn). Damping of the tower: ElastoDyn's 1% refers to the frequency of each of its shapes for the tower alone, 1.25 and 4.0 Hz.",
  "sea": {
   "0": {
    "height": 6.0,
@@ -34,7 +34,7 @@
    48000000000.0
   ]
  },
- "tower": {
+ "tower": {"wind_drag": 0.5, 
   "height": [
    18.235,
    24.704,
@@ -100,6 +100,28 @@
    865000000000.0,
    643500000000.0,
    447200000000.0
+  ],
+  "damping": [
+   [
+    0.07,
+    0.0
+   ],
+   [
+    0.1,
+    0.0008
+   ],
+   [
+    1.25,
+    0.01
+   ],
+   [
+    1.9,
+    0.0048
+   ],
+   [
+    4.0,
+    0.01
+   ]
   ]
  },
  "free_decay_periods": {
@@ -446,8 +468,10 @@
   "float_damping": 1.0,
   "float_high_pass": 0.01042
  },
- "line_drag": {
+ "lines": {
   "transverse_drag": 2.0,
-  "tangential_drag": 0.4
+  "tangential_drag": 0.4,
+  "transverse_added_mass": 0.82,
+  "tangential_added_mass": 0.27
  }
 }

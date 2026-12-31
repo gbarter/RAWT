@@ -133,7 +133,7 @@ class MooringLines:
     def __init__(self, turbine):
         m, self.site = turbine.mooring, turbine.site
         points = {p["name"]: p for p in m.points}
-        rows, self.names, self.drag_coefficients = [], [], []
+        rows, self.names, self.drag_coefficients, self.added_mass = [], [], [], []
         for line in m.lines:
             a, b = (points[k] for k in line["ends"])
             if a["type"] == "vessel":
@@ -147,6 +147,7 @@ class MooringLines:
             rows.append(np.concatenate((anchor, b["location"], [line["length"], k["mass_density"], k["diameter"], k["stiffness"]])))
             self.names.append(line["name"])
             self.drag_coefficients.append((k.get("transverse_drag", 0.0), k.get("tangential_drag", 0.0)))
+            self.added_mass.append((k.get("transverse_added_mass", 1.0), k.get("tangential_added_mass", 0.0)))
         self.x = np.concatenate(rows)
         self._last = {}
 

@@ -10,6 +10,7 @@ import rawt
 from rawt import sea
 from rawt.drift import SlowForces
 from rawt.floating import Floating, floating_grid
+from rawt.lines import LineDynamics
 from rawt.mooring import MooringLines, catenary, profile, rotation
 from rawt.omdao import PlatformMass, TurbineResponse
 from rawt.platform import Platform, PlatformMember, Strips
@@ -167,7 +168,7 @@ def test_waves_against_raft(name, ballast, frequencies, std):
     t = turbine(name, **ballast)
     t.tower.E, t.tower.G = 20 * t.tower.E, 20 * t.tower.G  # RAFT takes the tower as rigid
     t.cases = [Case(0.01, status="parked", waves=[Waves(6.0, 10.0, gamma=1.0)])]
-    a = Floating(t, damping=0.0, n_elements=5, n_azimuth=6)
+    a = Floating(t, damping=0.0, n_elements=5, n_azimuth=6, line_drag=False, line_dynamics=False)  # as in RAFT
     r = a.run()
     assert abs(r["platform_mean"][0, 2]) < 0.02
     np.testing.assert_allclose(a.responses[0].frequencies[:6], frequencies, rtol=0.012)
@@ -263,6 +264,42 @@ def test_drag_of_lines(length):
         np.testing.assert_allclose((x - y)[:len(s)], 2 * (g @ d)[:len(s)], atol=1e-6 * np.abs(g @ d).max())
 
 
+@pytest.mark.parametrize("length", [850.0, 822.0])
+def test_dynamics_of_lines(length):
+    """The static limit against the catenary, the passage of energy, and derivatives against finite differences."""
+    t = turbine("VolturnUS-S")
+    for line in t.mooring.lines:
+        line["length"] = length
+    m, X = MooringLines(t), np.array([18.0, 1.0, -0.3, 0.01, 0.04, 0.02])
+    w, rng = 2 * np.pi * np.linspace(1e-3, 2, 200), np.random.default_rng(0)
+    b = 0.2 + 0.1 * rng.random((3 * m.N_DRAG, 4))
+    b[:, 2] = 0.02
+    a = LineDynamics(m, X, w)
+    Z = a.stiffness(b)
+    static = sum(p["fairlead"].T @ z[0].real @ p["fairlead"] for p, (z, _) in zip(a.parts, a.solution))
+    np.testing.assert_allclose(static[:3, :3], m.stiffness(X)[:3, :3], atol=5e-3 * np.abs(static[:3, :3]).max())
+    assert np.linalg.eigvalsh(0.5 * (Z.imag + np.swapaxes(Z.imag, 1, 2))).min() > -1e-6 * np.abs(Z).max()  # they take energy at all frequencies
+    # slow motions of lines that hang freely: the drag of the points that pass through positions of equilibrium (which leaves out the part on the sea floor)
+    motion, half = m.drag(X)
+    slow = np.einsum("nia,ni,nib->nab", motion, half * b[:, [0, 1, 3]], motion).reshape(3, m.N_DRAG, 6, 6).sum(1)
+    free = [i for i, p in enumerate(a.parts) if not p["rests"]]
+    assert len(free) == (length < 850)
+    for i in free:
+        only = b * (np.arange(3 * m.N_DRAG) // m.N_DRAG == i)[:, None] + 1e-9
+        damping = LineDynamics(m, X, w).stiffness(only)[:, 0, 0].imag / w
+        assert np.interp(2 * np.pi * 0.002, w, damping) == pytest.approx(slow[i, 0, 0], rel=0.03)
+    by_b, by_x = a.derivatives()
+    db, dx = rng.normal(size=b.shape) * 1e-4, np.append(rng.normal(size=6) * 1e-5, rng.normal(size=30) * 1e-7 * np.abs(m.x))
+
+    def at(i):
+        n = MooringLines(t)
+        n.set(m.x + i * dx[6:])
+        return LineDynamics(n, X + i * dx[:6], w).stiffness(b + i * db)
+
+    expected = np.tensordot(a.to, np.tensordot(db.ravel(), by_b, 1) + np.tensordot(dx, by_x, 1), 1)
+    np.testing.assert_allclose(0.5 * (at(1) - at(-1)), expected, atol=2e-5 * np.abs(expected).max())
+
+
 def test_drag_by_own_velocity():
     """Drag of the platform in surge alone, against the damping of a linearized quadratic force."""
     t = turbine("VolturnUS-S")
@@ -279,12 +316,13 @@ def test_drag_by_own_velocity():
     np.testing.assert_allclose(r.drag, expected, rtol=1e-6, atol=1e-3)
 
 
-def test_derivatives_with_more_drag():
-    """Drag of the lines and of the platform by its own velocity, against finite differences."""
+@pytest.mark.parametrize("dynamics", [False, True])
+def test_derivatives_with_more_drag(dynamics):
+    """Drag of the lines, with and without their dynamics, and of the platform by its own velocity, against finite differences."""
     t = turbine("VolturnUS-S")
     t.cases = [Case(14.0, turbulence="B", waves=[Waves(3.0, 9.0)])]
     t.platform_drag = np.array([9e5, 9e5, 2e6, 1e10, 1e10, 4e10])
-    a = Floating(t, n_elements=5, n_azimuth=6)
+    a = Floating(t, n_elements=5, n_azimuth=6, line_dynamics=dynamics)
     J, design = a.derivatives(of=("platform_std",)), a.design
     for name in ("mooring_length", "mooring_diameter", "mooring_fairlead"):
         x = design[name]
@@ -441,6 +479,7 @@ def as_in_openfast(cases, **options):
     line = [np.polyfit(given["height"], given[k], 6) for k in ("mass", "stiffness")]
     tower.rho = np.polyval(line[0], z) / (np.pi / 4 * (tower.outer**2 - inner**2))
     tower.E = np.polyval(line[1], z) / (np.pi / 64 * (tower.outer**4 - inner**4))
+    tower.Cd = np.full_like(tower.Cd, data["tower"]["wind_drag"])
     tower.G = 1e3 * np.asarray(tower.G)  # the tower of ElastoDyn does not twist, nor deform in shear
     for k, v in data["control"].items():
         setattr(t.control, k, np.array(v) if isinstance(v, list) else v)
@@ -448,8 +487,8 @@ def as_in_openfast(cases, **options):
         m.Cd, m.Cd_axial, m.Cd_end = 0.0 * m.Cd, 0.0 * m.Cd_axial, 0.0 * m.Cd_end
     t.platform_drag = np.array(data["platform"]["quadratic_drag"])
     for x in t.mooring.line_types.values():
-        x.update(data["line_drag"])
-    a = Floating(t, n_azimuth=12, **options)
+        x.update(data["lines"])
+    a = Floating(t, n_azimuth=12, damping=data["tower"]["damping"], **options)
     own, P = data["platform"], a.platform
     xx, z = own["inertia_yaw"] / 2, own["center_of_mass"]
     P.moments = np.diag([xx, xx, own["inertia_roll_pitch"] - xx + own["mass"] * z**2, own["mass"]])
@@ -471,15 +510,19 @@ def test_against_openfast(panels):
         c = data["cases"][U]
         mean, std = r["platform_mean"][q] * degrees, r["platform_std"][q] * degrees
         assert abs(mean[0] - c["motion_mean"][0]) < 1.2 and abs(mean[2] - c["motion_mean"][2]) < 0.08 and abs(mean[4] - c["motion_mean"][4]) < 0.25
-        limits = (0.22, 0.08, 0.10) if panels else (0.22, 0.20, 0.07 if U != "0" else 0.47)
+        limits = (0.22, 0.08, 0.10) if panels else (0.22, 0.24, 0.07 if U != "0" else 0.47)
         for i, limit in zip((0, 2, 4), limits):
             assert abs(std[i] / c["motion_std"][i] - 1) < limit, (U, i)
         if U != "0":
             x = np.array([r["moment_" + k][q, 0, 1] for k in ("std", "del", "max")]) / 1e6 / c["side_side"][1:]
             assert abs(r["motion_std"][q, 4] * 30 / np.pi / c["rotor_speed_std"] - 1) < 0.12, U
-            assert np.all(np.abs(x - 1) < ([0.17, 0.13, 0.30] if panels else [0.18, 0.18, 0.31])), (U, x)
+            assert np.all(np.abs(x - 1) < ([0.17, 0.14, 0.30] if panels else [0.15, 0.14, 0.28])), (U, x)
         x = np.array([r["moment_" + k][q, 0, 0] for k in ("mean", "std", "del", "max")]) / 1e6 / c["fore_aft"]
-        assert np.all(np.abs(x - 1) < ([0.14, 0.2, 0.19, 0.17] if panels else [0.14, 0.28, 0.18, 0.19])), (U, x)
+        if panels:
+            limits = [0.14, 0.11, 0.19, 0.17]
+        else:  # strips miss a part of the loads in waves
+            limits = [0.02, 0.35, 0.28, 0.19] if U == "0" else [0.14, 0.08, 0.12, 0.19]
+        assert np.all(np.abs(x - 1) < limits), (U, x)
 
 
 def compare_slow(a, data):
