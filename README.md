@@ -100,6 +100,7 @@ bearings (ISO 281) and an equivalent torque for gears (ISO 6336). `rawt.omdao.Ro
 Strengths and S-N curves are inputs that RAWT cannot check.
 Not included: torsion of the blades, dynamic inflow, starts, stops, faults and yaw error. It needs three blades. The derivatives with respect to the blades keep the tower, and the mean thrust on it, constant.
 Loads of the rotor are averages over the distribution of the wind at the blades (`average_wind=False`: at the mean wind only), with a correction for the skewed wake of a tilted rotor (`skewed_wake=False` leaves it out).
+`rawt.deflection.BentBlade` finds the mean shape of the bent and twisted blades in balance with their loads, see `docs/blade_deflection.md`; the fatigue analysis does not use it.
 Mass and stiffness of the blades come from the windIO file, or from the option `blade`; see `docs/validation.md` for comparisons with OpenFAST.
 
 ## Input

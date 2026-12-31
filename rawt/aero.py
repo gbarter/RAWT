@@ -75,10 +75,10 @@ class RotorModel:
         r, b, s = turbine.rotor, turbine.rotor.blade, turbine.site
         self.rotor, self.site, self.turbine, self.n_azimuth, self.shadow = r, s, turbine, n_azimuth, tower_shadow
         airfoils = [ccblade.Airfoil(b.alpha, cl, cd, cm, Re=b.Re, smoothing=(0.0, 0.0, 0.0)) for cl, cd, cm in zip(b.cl, b.cd, b.cm)]
-        self.model = ccblade.Rotor(
-            b.r, b.chord, b.twist, airfoils, b.Rhub, b.Rtip, r.n_blades, precurve=b.precurve, precurve_tip=b.precurve_tip, presweep=b.presweep,
-            presweep_tip=b.presweep_tip, precone=r.precone, tilt=r.tilt, hub_height=r.hub_height, shear=s.shear, rho=s.rho_air, mu=s.mu_air,
-            sound=s.sound, n_sector=max(4, 2 * r.n_blades), skewed_wake=skewed_wake)
+        self.bent = lambda radius, twist, Rtip, **curve: ccblade.Rotor(  # the same blades with another shape
+            radius, b.chord, twist, airfoils, b.Rhub, Rtip, r.n_blades, **curve, precone=r.precone, tilt=r.tilt, hub_height=r.hub_height, shear=s.shear,
+            rho=s.rho_air, mu=s.mu_air, sound=s.sound, n_sector=max(4, 2 * r.n_blades), skewed_wake=skewed_wake)
+        self.model = self.bent(b.r, b.twist, b.Rtip, precurve=b.precurve, precurve_tip=b.precurve_tip, presweep=b.presweep, presweep_tip=b.presweep_tip)
         self._geometry()
         self._best = None
 

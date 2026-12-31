@@ -1,0 +1,4 @@
+{"source": "OpenFAST 5.0.1 with BeamDyn, IEA 15 MW, steady wind (shear 0.12) at fixed speed and pitch, stiff tower, averages over one revolution. The air is steady at 6 and 8 m/s; at 10 and 14 m/s with unsteady airfoils (UA_Mod 3), since the blades vibrate without them",
+ "columns": ["wind (m/s)", "speed (rpm)", "pitch (deg)", "thrust (kN)", "torque (kNm)", "tip in the axes of the pitched blade: x (m)"],
+ "values": [[6.0, 5.0, 0.0, 852, 5323, 6.87], [8.0, 5.69, 0.0, 1316, 11225, 9.79], [10.0, 7.11, 0.0, 1949, 17016, 13.44], [14.0, 7.56, 10.1, 838, 11691, 2.40]],
+ "rigid": [[6.0, 894, 5083], [8.0, 1399, 11218], [10.0, 2186, 17534], [14.0, 1319, 19432]]}

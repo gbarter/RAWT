@@ -156,7 +156,19 @@ def _blade_structure(b):
     K, M = own["stiffness_matrix"], own["inertia_matrix"]
     s = np.unique(np.concatenate((array(K["grid"]), array(M["grid"]))))
     at = lambda m, k: np.interp(s, array(m["grid"]), array(m[k]))
-    return BladeStructure(s, at(M, "mass"), at(K, "K55"), at(K, "K44"), _at(b["outer_shape"]["twist"], s), -at(K, "K45"))
+    out = BladeStructure(s, at(M, "mass"), at(K, "K55"), at(K, "K44"), _at(b["outer_shape"]["twist"], s), -at(K, "K45"))
+    shape = b["outer_shape"]
+    if "section_offset_y" in shape and all(k in M for k in ("cm_x", "cm_y", "i_edge", "i_flap", "i_cp")) and "K66" in K:
+        out.section_stiffness, out.section_inertia = (np.zeros((len(s), 6, 6)) for _ in range(2))
+        for i in range(6):
+            for j in range(i, 6):
+                out.section_stiffness[:, i, j] = out.section_stiffness[:, j, i] = at(K, "K{}{}".format(i + 1, j + 1))
+        m, x, y = (at(M, k) for k in ("mass", "cm_x", "cm_y"))
+        for i, j, v in ((0, 0, m), (1, 1, m), (2, 2, m), (0, 5, -m * y), (1, 5, m * x), (2, 3, m * y), (2, 4, -m * x), (3, 3, at(M, "i_edge")), (4, 4, at(M, "i_flap")),
+                        (3, 4, -at(M, "i_cp")), (5, 5, at(M, "i_edge") + at(M, "i_flap"))):
+            out.section_inertia[:, i, j] = out.section_inertia[:, j, i] = v
+        out.aerodynamic_center = 0.25 * _at(shape["chord"], s) - _at(shape["section_offset_y"], s)
+    return out
 
 
 def _rotor(d, n_sections):

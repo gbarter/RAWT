@@ -21,6 +21,11 @@ class BladeStructure:
     twist: np.ndarray  # deg, of these directions, as the twist of the chord
     cross_stiffness: np.ndarray = None  # between the two directions
     damping: float = 0.005  # ratio to critical damping
+    # only for the deflected shape, see `deflection`: matrices (6, 6) of each section with the order force x, y, z, moment x, y, z,
+    # x to the suction side, y to the trailing edge and z to the tip; and the aerodynamic center (m, along y) from the axis of the blade
+    section_stiffness: np.ndarray = None
+    section_inertia: np.ndarray = None
+    aerodynamic_center: np.ndarray = None
 
     def __post_init__(self):
         if self.cross_stiffness is None:

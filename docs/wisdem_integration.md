@@ -104,3 +104,4 @@ The strain factors equal those of WISDEM. The bedplate stress agrees with WISDEM
 
 1. Where do load ratings of bearings and strengths with safety factors come from?
 2. CCBlade now has a correction for the skewed wake (`skewed_wake`, off by default). Should RotorSE use it too? It would change its results.
+3. Should RotorSE find the blade's deflected shape in balance with its loads? For the 15 and 22 MW turbines its tip deflection would fall by about 20%, see `blade_deflection.md`.
