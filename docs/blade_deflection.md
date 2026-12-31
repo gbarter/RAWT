@@ -50,8 +50,11 @@ The energy is with the tip speed ratio of the straight blades and without any ch
 Yes, for large blades. RotorSE computes the loads on the straight blade and the deflection from them once. The row "loads on the straight blade" repeats this with gradframe, not with RotorSE itself. For the 15 and 22 MW turbines it gives about 25% more tip deflection than the shape in
 balance, and the root moment is about 25 to 30% too high near rated wind speed. Both limit the design of the blade. For the 3.4 MW blade it makes almost no difference.
 
-- Torsion makes the difference, so the torsional stiffness and the positions of shear center, mass center and aerodynamic center have to be right. RotorSE's frame has no offsets of these now. PreComp's values need a check first: a torsional stiffness that is too
-  low would make a blade look better than it is.
+- Torsion makes the difference, so the torsional stiffness and the positions of shear center, mass center and aerodynamic center have to be right. Those of WISDEM's PreComp are not. It puts the shear center at the tension center, up to 0.55 m from the published one for the
+  15 MW blade, and its torsional stiffness is up to 60% too low in the outer half. With these values the iteration gives the wrong twist: -1.4 instead of 3.5 degrees at 10 m/s, and a tip deflection of 16.2 instead of 13.1 m. The other stiffnesses agree with the published
+  ones mostly within about 15%.
+- The shear flow in the skins and webs of the same layup gives both much better: 5.5 degrees and 11.4 m for the 15 MW blade, and for the 3.4 MW blade 0.0 degrees and 6.7 m, where the published values give -0.4 degrees and 7.0 m. Twist remains sensitive: 0.1 m in the
+  position of the shear center matter.
 - `Px_af` and the other loads, `r`, `precurve`, `presweep` and `theta` are already variables in RotorSE. A solver around CCBlade and gradframe with exact derivatives of both gives the derivatives of the result by the implicit function theorem.
 - The energy hardly changes, so the power curve can keep the straight blades, at least at first.
 
