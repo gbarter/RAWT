@@ -1,5 +1,5 @@
 {
- "about": "IEA 15 MW turbine on the VolturnUS-S platform in OpenFAST 5.0.1 with ROSCO: MoorDyn, first-order loads from WAMIT, flexible blades, dynamic inflow, unsteady airfoils (TurbSim, Kaimal, class B, shear exponent 0.12). Records of 1200 s (waves only: 2000 s) after 300 s. Platform motion (surge, sway, heave in m; roll, pitch, yaw in degrees): mean and standard deviation. Bending moments at the foot of the tower in MNm: mean, standard deviation, damage equivalent range (slope 4, 1 Hz), and the mean of the largest value in 600 s.",
+ "about": "IEA 15 MW turbine on the VolturnUS-S platform in OpenFAST 5.0.1 with ROSCO: MoorDyn, first-order loads from WAMIT, flexible blades, dynamic inflow, unsteady airfoils (TurbSim, Kaimal, class B, shear exponent 0.12). Records of 1200 s (waves only: 2000 s) after 300 s. Platform motion (surge, sway, heave in m; roll, pitch, yaw in degrees): mean and standard deviation. Bending moments at the foot of the tower in MNm: mean, standard deviation, damage equivalent range (slope 4, 1 Hz), and the mean of the largest value in 600 s. Controller of ROSCO in the units of rawt.Control; standard deviation of the speed of the rotor in rpm.",
  "sea": {
   "0": {
    "height": 6.0,
@@ -188,7 +188,8 @@
     0.6638,
     0.9632,
     1.683
-   ]
+   ],
+   "rotor_speed_std": 0.563
   },
   "14": {
    "seeds": 4,
@@ -239,7 +240,8 @@
     2.95,
     3.947,
     4.081
-   ]
+   ],
+   "rotor_speed_std": 0.325
   },
   "20": {
    "seeds": 3,
@@ -290,7 +292,8 @@
     2.831,
     3.379,
     4.586
-   ]
+   ],
+   "rotor_speed_std": 0.494
   },
   "0 with second-order forces": {
    "seeds": 4,
@@ -331,5 +334,109 @@
     7.495
    ]
   }
+ },
+ "control": {
+  "pitch_angle": [
+   3.552,
+   5.099,
+   6.245,
+   7.277,
+   8.193,
+   9.053,
+   9.855,
+   10.6,
+   11.287,
+   11.975,
+   12.605,
+   13.235,
+   13.866,
+   14.439,
+   15.069,
+   15.584,
+   16.157,
+   16.73,
+   17.246,
+   17.762,
+   18.277,
+   18.793,
+   19.251,
+   19.767,
+   20.225,
+   20.741,
+   21.199,
+   21.658,
+   22.116,
+   22.575
+  ],
+  "pitch_kp": [
+   -1.143,
+   -0.9877,
+   -0.8598,
+   -0.7525,
+   -0.6612,
+   -0.5826,
+   -0.5141,
+   -0.454,
+   -0.4008,
+   -0.3534,
+   -0.3108,
+   -0.2724,
+   -0.2376,
+   -0.2059,
+   -0.1769,
+   -0.1503,
+   -0.1258,
+   -0.1031,
+   -0.08214,
+   -0.06261,
+   -0.0444,
+   -0.0274,
+   -0.01147,
+   0.00347,
+   0.01752,
+   0.03075,
+   0.04323,
+   0.05503,
+   0.0662,
+   0.07679
+  ],
+  "pitch_ki": [
+   -0.1196,
+   -0.1081,
+   -0.09862,
+   -0.09068,
+   -0.08392,
+   -0.0781,
+   -0.07304,
+   -0.06859,
+   -0.06465,
+   -0.06114,
+   -0.05799,
+   -0.05515,
+   -0.05258,
+   -0.05023,
+   -0.04809,
+   -0.04612,
+   -0.04431,
+   -0.04263,
+   -0.04107,
+   -0.03963,
+   -0.03828,
+   -0.03702,
+   -0.03585,
+   -0.03474,
+   -0.0337,
+   -0.03272,
+   -0.0318,
+   -0.03092,
+   -0.0301,
+   -0.02931
+  ],
+  "float_kp": -9.1984,
+  "speed_filter": 1.0081,
+  "speed_damping": 0.7,
+  "float_filter": 0.213,
+  "float_damping": 1.0,
+  "float_high_pass": 0.01042
  }
 }

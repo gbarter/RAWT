@@ -127,8 +127,8 @@ Reference: OpenFAST 5.0.1 with ROSCO, the model of the IEA 15 MW turbine on the 
 inflow and unsteady airfoils. TurbSim wind of class B, JONSWAP waves (Hs 1.3, 2.3 and 3.6 m at 8, 14 and 20 m/s; 6 m with waves only). Four seeds, three at 20 m/s, of 1200 s
 after 300 s (waves only: 2000 s); fatigue and largest values are averages over pieces of 600 s. `tests/test_floating.py` checks these numbers.
 
-RAWT got three inputs from the OpenFAST model, because the example file differs from it: mass, center of mass and volume of the platform; the tower (1467 t instead of 1250 t); and
-the drag (coefficients times 1.64, which gives the quadratic drag in surge of the OpenFAST model). In this table the tower of RAWT also has no twist and no shear deformation, as in
+RAWT got four inputs from the OpenFAST model, because the example file differs from it: mass, center of mass and volume of the platform; the tower (1467 t instead of 1250 t);
+the drag (coefficients times 1.64, which gives the quadratic drag in surge of the OpenFAST model); and the gains and filters of the controller. In this table the tower of RAWT also has no twist and no shear deformation, as in
 ElastoDyn; what this changes is explained below.
 
 | Result | OpenFAST | Strips | Panels |
@@ -142,31 +142,35 @@ Ratios of RAWT to OpenFAST, strips / panels:
 | Wind (m/s) | surge, std. | heave, std. | pitch, std. | fore-aft moment, std. | fore-aft fatigue | fore-aft, largest | side-side, std. | side-side fatigue |
 |---|---|---|---|---|---|---|---|---|
 | waves only | 0.99 / 1.01 | 0.87 / 1.06 | 0.57 / 1.03 | 0.74 / 1.04 | 0.84 / 1.04 | 0.89 / 1.05 | | |
-| 8 | 0.96 / 0.96 | 0.84 / 0.95 | 1.01 / 1.01 | 1.04 / 1.04 | 1.13 / 1.10 | 1.18 / 1.15 | 1.23 / 1.14 | 1.33 / 1.08 |
-| 14 | 1.19 / 1.19 | 0.87 / 1.03 | 1.03 / 1.05 | 1.06 / 1.12 | 1.08 / 1.16 | 1.07 / 1.10 | 1.13 / 1.15 | 1.08 / 1.11 |
-| 20 | 1.15 / 1.17 | 0.81 / 1.00 | 1.05 / 1.07 | 1.02 / 1.18 | 0.96 / 1.13 | 0.94 / 1.04 | 1.01 / 1.03 | 0.97 / 1.00 |
+| 8 | 0.97 / 0.96 | 0.84 / 0.95 | 1.02 / 1.02 | 1.05 / 1.04 | 1.14 / 1.10 | 1.18 / 1.16 | 1.27 / 1.15 | 1.44 / 1.11 |
+| 14 | 1.18 / 1.18 | 0.88 / 1.05 | 1.03 / 1.05 | 1.04 / 1.09 | 1.08 / 1.16 | 1.07 / 1.09 | 1.09 / 1.11 | 1.04 / 1.07 |
+| 20 | 1.05 / 1.07 | 0.81 / 1.00 | 0.94 / 0.97 | 0.94 / 1.08 | 0.95 / 1.10 | 0.91 / 0.99 | 1.00 / 1.03 | 0.96 / 0.99 |
 
 The moments are those at the foot of the tower. The statistical error of the reference is 4 to 9% for surge and pitch, 1 to 7% fore-aft, and 6 to 14% side-side.
 The mean surge agrees within 1.1 m, the mean pitch within 0.22 degrees, and the mean heave within 0.05 m.
+The standard deviation of the speed of the rotor is 1.04, 1.10 and 1.07 times that of OpenFAST at 8, 14 and 20 m/s.
 
 What the comparison showed:
 
 - **Strips or panels.** Strip theory is good for the slow motions in wind: its pitch and surge are as close as those of the panel method. In the band of the waves it is not good enough
   for this platform with its large pontoons: pitch in waves is 43% too low, the tower moment 26% too low, and the period of heave 4 s too short. The panel method removes these differences. For
   the OC3 spar the two methods agree within 3% in surge and pitch.
-- **Drag decides the slow surge.** With the coefficients of the example file the standard deviation of surge at 14 m/s was 50% too high; with the drag of the OpenFAST model it is 19%. Part of the
+- **Drag decides the slow surge.** With the coefficients of the example file the standard deviation of surge at 14 m/s was 50% too high; with the drag of the OpenFAST model it is 18%. Part of the
   rest is the drag of the mooring lines, which RAWT leaves out: without it, surge in OpenFAST is 16% larger.
 - **Fore-aft loads are on the high side** with the panel method, by 4 to 16% for fatigue.
 - **Twist of the tower raises side-side fatigue.** The tower of ElastoDyn cannot twist. In RAWT it does by default, like a real tower: the yaw moment of the rotor in turbulence twists it, and the
   nacelle, whose center of mass lies beside the axis, then pushes the tower sideways. With the torsional stiffness that belongs to the bending stiffness of this tower, side-side fatigue at the foot
-  is 1.69, 1.36 and 1.22 times that of OpenFAST at 8, 14 and 20 m/s, instead of 1.08, 1.11 and 1.00 without twist (panels). OpenFAST with a tower of ElastoDyn on a floating platform is therefore
-  not on the safe side for this load. The yaw moment itself agrees within about 10% with OpenFAST for the turbine on land above 14 m/s. For the monopile,
+  is 1.69, 1.36 and 1.22 times that of OpenFAST at 8, 14 and 20 m/s, instead of 1.08, 1.11 and 1.00 without twist (panels; both with the controller of the example file). OpenFAST with a tower of ElastoDyn on a floating platform is therefore
+  not on the safe side for this load. The yaw moment itself agrees within about 10% with OpenFAST for the turbine on land at 14 and 20 m/s. For the monopile,
   where the pile of SubDyn does twist in OpenFAST, RAWT agrees in all bands of frequency at 14 and 20 m/s only with twist.
 - **Damping and frequency of the side-side mode** agree without twist: 0.52 Hz and 1.1 to 1.3% in RAWT, 0.52 Hz and 1.2 to 1.3% in a free decay in OpenFAST with rigid blades.
 - **Rigid blades.** Against OpenFAST with rigid blades, without dynamic inflow and unsteady airfoils, the ratios of the side-side fatigue are 0.74, 1.07 and 1.00, and those fore-aft 1.07, 1.06 and 1.04.
 - **Open: side-side at 8 m/s.** Against rigid blades RAWT is 26% too low, as for the turbines on land and on the monopile. The torque of the generator and the damping agree, so the
   force of the wind to the side is too small below rated power. With flexible blades OpenFAST's loads are 31% smaller, which hides this difference.
-- **Open: rotor speed at 14 m/s.** Its slow changes are 50% larger in RAWT, which may also be why surge is 19% too high.
+- **The controller decides the speed of the rotor.** The pitch gains of the example file (from RAFT) are about 20% (proportional) and 40% (integral) lower than those of the OpenFAST model, and the file has no
+  filters. With them the speed varied 1.5 times as much as in OpenFAST with rigid blades at 14 and 20 m/s. The gains alone do not help: ROSCO also filters the motion of the nacelle (low-pass at 0.213 rad/s, high-pass at 0.0104 rad/s), and
+  without that filter the feedback excites the pitch mode of the platform, in OpenFAST too. With the gains and the filters the bands of frequency agree, also in the pitch of the blades and in the
+  fore-aft mode of the tower, whose moment was only half of that in OpenFAST before. Use the filters of the controller for floating turbines: `control` in the README.
 
 ### Slow wave forces of second order
 

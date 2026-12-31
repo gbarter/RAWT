@@ -64,7 +64,7 @@ class RotorDynamics:
         if not (turns and free_speed):
             return
         c = Controller(turbine.control, r, op.Omega * np.pi / 30, np.radians(op.pitch), hub_loads.torque, op.full_load)
-        self.pitch, self.torque = c(w)
+        self.pitch, self.torque, self.pitch_motion[:, 4] = c(w)
         q = np.concatenate((np.zeros(3), axis))  # torque of a load at the hub
         # by the speed of the rotor
         inertia = np.zeros((len(w), 6), complex)
@@ -72,8 +72,6 @@ class RotorDynamics:
         by_speed = inertia - (hub_loads.speed + self.pitch[:, None] * hub_loads.pitch) @ hub.T  # resisting force at the top
         # the generator turns within the nacelle: its inertia resists changes of speed, but not motions of the tower
         own = 1j * w * (J + r.generator_inertia) - q @ hub_loads.speed - self.pitch * (q @ hub_loads.pitch) + self.torque
-        if op.full_load and turbine.control is not None and turbine.control.float_kp:
-            self.pitch_motion[:, 4] = -1j * w * turbine.control.float_kp  # ROSCO: from the rate of rotation of the nacelle
         motion = -(w**2 * J)[:, None] * np.concatenate((np.zeros(3), axis)) - 1j * w[:, None] * (q @ hub_loads.velocity @ hub.T) - (q @ hub_loads.pitch) * self.pitch_motion
         self.speed_motion, self.speed_load = -motion / own[:, None], q / own[:, None]
         self.impedance = self.impedance + by_speed[:, :, None] * self.speed_motion[:, None, :] - (hub @ hub_loads.pitch)[:, None] * self.pitch_motion[:, None, :]

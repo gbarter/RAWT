@@ -97,7 +97,12 @@ site: {shear: 0.2, rho_air: 1.225}
 frequencies: {min: 0.002, max: 0.5}          # Hz
 rna: {mass: 1.7e5, cg: [-1.6, 0.0, 1.2], inertia: [2.9e7, 1.8e7, 1.8e7, 0, 0, 0]}
 rotor: {inertia: 2.87e7, generator_inertia: 9.9e6, efficiency: 0.94}     # both inertias about the rotor's shaft
-control: {constant_power: false, speed_filter: 0.21}                     # rad/s
+control:                                     # gains and filters of ROSCO; corners in rad/s
+  constant_power: false
+  speed_filter: 1.0                          # F_LPFCornerFreq; with speed_damping (F_LPFDamping) of second order, else of first order
+  speed_damping: 0.7
+  float_filter: 0.213                        # F_FlCornerFreq: motion of the nacelle of a floating turbine; also float_damping and
+  float_high_pass: 0.0104                    # F_FlHighPassFreq
 monopile: {Cd: 1.0, Ca: 1.0, diffraction: true, flooded: true}
 cases:
   - {wind_speed: 10.0, turbulence: B, waves: {height: 1.5, period: 7.5, heading: 30.0}}     # a list for several seas

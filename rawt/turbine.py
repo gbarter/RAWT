@@ -61,10 +61,14 @@ class Control:
     pitch_ki: np.ndarray
     torque_kp: float = 0.0  # Nm / (rad/s)
     torque_ki: float = 0.0  # Nm / rad
-    float_kp: float = 0.0  # s, pitch from the velocity of the nacelle
+    float_kp: float = 0.0  # s, pitch from the rate of rotation of the nacelle
     fine_pitch: float = 0.0
     constant_power: bool = False  # above rated power, instead of constant torque
-    speed_filter: float | None = None  # rad/s, corner of the first order filter of the measured speed
+    speed_filter: float | None = None  # rad/s, corner of the low-pass filter of the measured speed
+    speed_damping: float | None = None  # damping ratio of this filter if it is of second order; None: first order
+    float_filter: float | None = None  # rad/s, corner of the second-order low-pass filter of the motion of the nacelle
+    float_damping: float = 1.0  # damping ratio of this filter
+    float_high_pass: float | None = None  # rad/s, corner of the first-order high-pass filter of the motion of the nacelle
 
 
 @dataclass

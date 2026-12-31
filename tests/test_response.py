@@ -87,6 +87,26 @@ def test_rotor_against_ccblade():
         np.testing.assert_allclose([a @ given[:3], a @ given[3:]], [(p[k] - q[k]) / (2 * d * unit) for k in ("T", "Q")], rtol=1e-4)
 
 
+def test_filters_of_the_controller():
+    """The transfer functions of ROSCO's filters, at their corners and far from them."""
+    from rawt.control import Controller
+
+    t = turbine()
+    c = t.control
+    make = lambda: Controller(c, t.rotor, 1.2, np.radians(c.pitch_angle[2]), 2e6, True)(np.array([1e-5, 0.5, 0.05, 1e3]))
+    c.float_kp = -9.0
+    plain, _, rotation = make()
+    np.testing.assert_allclose(rotation, 9j * np.array([1e-5, 0.5, 0.05, 1e3]))
+    c.speed_filter = 0.5
+    np.testing.assert_allclose((make()[0] / plain)[:2], [1, 1 / (1 + 1j)], rtol=1e-4)
+    c.speed_damping, c.float_filter, c.float_damping, c.float_high_pass = 0.7, 0.5, 0.9, 0.05
+    pitch, _, filtered = make()
+    np.testing.assert_allclose((pitch / plain)[:2], [1, 1 / 1.4j], rtol=1e-4)
+    high = lambda w: 1j * w / (1j * w + 0.05)
+    np.testing.assert_allclose((filtered / rotation)[:2], [high(1e-5), high(0.5) / 1.8j], rtol=1e-4)
+    assert abs(pitch[-1] / plain[-1]) < 1e-6 and abs(filtered[-1] / rotation[-1]) < 1e-6
+
+
 def test_disk_averages_the_wind():
     m = RotorModel(turbine())
     h = m.hub_loads(m.operation(14.0))
