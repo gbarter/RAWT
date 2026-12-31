@@ -9,6 +9,7 @@ rotor:
   inertia: 3.4989e+08  # of blades and hub about the shaft
   generator_inertia: 1.8368e+06
   efficiency: 0.95756
+  hub_mass: 69131  # for loads in the shaft
 monopile: {Cd: 1.0, Ca: 1.0, diffraction: true, flooded: true}
 cases:
   - {wind_speed: 8.0, turbulence: B, waves: {height: 1.3, period: 7.5}}

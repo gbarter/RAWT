@@ -80,6 +80,31 @@ def sqrt(x):
     return Var(y, ((x, lambda g: g * 0.5 / y),))
 
 
+def cos(x):
+    return Var(np.cos(x.value), ((x, lambda g: -g * np.sin(x.value)),))
+
+
+def sin(x):
+    return Var(np.sin(x.value), ((x, lambda g: g * np.cos(x.value)),))
+
+
+def reshape(x, shape):
+    return Var(x.value.reshape(shape), ((x, lambda g: g.reshape((len(g),) + x.shape)),))
+
+
+def stack(parts, axis):
+    """Of `Var` with the same shape."""
+    pick = lambda i: lambda g: np.take(g, i, axis + 1)
+    return Var(np.stack([x.value for x in parts], axis), [(x, pick(i)) for i, x in enumerate(parts)])
+
+
+def matrix_inverse(x):
+    """Of the matrices in the last two axes."""
+    y = np.linalg.inv(x.value)
+    t = np.swapaxes(y, -1, -2)
+    return Var(y, ((x, lambda g: -(t @ g @ t)),))
+
+
 def inverse(x):
     y = 1 / x.value
     return Var(y, ((x, lambda g: -g * y * y),))
@@ -93,14 +118,17 @@ def concatenate(parts, axis=0):
 
 
 def einsum(rule, *parts):
-    """As `numpy.einsum`, with letters for all axes, each once in a factor and never only in one factor and not in the result.  Not the letter Z."""
+    """As `numpy.einsum`, with letters for all axes, each once in a factor.  Not the letter Z."""
     inputs, out = rule.split("->")
     inputs, values = inputs.split(","), [value(x) for x in parts]
 
     def back(k):
         others = [i for i in range(len(parts)) if i != k]
-        reverse = ",".join(["Z" + out] + [inputs[i] for i in others]) + "->Z" + inputs[k]
-        return lambda g: np.einsum(reverse, g, *(values[i] for i in others), optimize=True)
+        seen = set(out).union(*(inputs[i] for i in others))
+        single = [j for j, letter in enumerate(inputs[k]) if letter not in seen]  # summed, and in no other factor
+        more = [np.ones(values[k].shape[j]) for j in single]
+        reverse = ",".join(["Z" + out] + [inputs[i] for i in others] + [inputs[k][j] for j in single]) + "->Z" + inputs[k]
+        return lambda g: np.einsum(reverse, g, *(values[i] for i in others), *more, optimize=True)
 
     return Var(np.einsum(rule, *values, optimize=True), [(x, back(k)) for k, x in enumerate(parts) if isinstance(x, Var)])
 

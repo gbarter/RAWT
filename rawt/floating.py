@@ -356,7 +356,7 @@ class FloatingResponse(Response):
             left, right = Ys @ self.Phi_I.T, Xs @ self.Phi_I.T
             node = np.einsum("w,wri,wri->i", iw, left, right).real
             g = np.zeros((T.n_cases, T.n))
-            g[self.case, T.dry] = -node @ (share_x + 0.5 * share_y) + np.einsum("wre,wre->e", left @ share_x, Vs[:, :, 6:6 + nd]).real
+            g[self.case, T.dry] = -node @ (share_x + 0.5 * share_y) + np.einsum("wre,wre->e", left @ share_x, Vs[:, :, self.nh:self.nh + nd]).real
             # platform
             Yo, Xo = Ys @ to, Xs @ to
             D = np.einsum("w,wra,wrb->ab", -iw, Yo, Xo).real

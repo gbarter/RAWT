@@ -70,6 +70,49 @@ class TurbineResponse(om.ExplicitComponent):
             partials[o, "nacelle_mass"], partials[o, "nacelle_cg"], partials[o, "nacelle_inertia"] = d[:, :1], d[:, 1:4], d[:, 4:]
 
 
+class RotorFatigue(om.ExplicitComponent):
+    """Fatigue of blades and drivetrain in the load cases, as a function of the blades, the pitch angles and the factors from loads to stresses.
+
+    Inputs are those of `rawt.fatigue.RotorFatigue.design`, with the factors of each `Detail` as `<name>_factors`.  Outputs are the results in the option `outputs`,
+    as (name, kind) of `rawt.fatigue.RotorFatigue.run`, with the names `<name>_<kind>`, and their exact derivatives.  The tower and its response without the rotor stay as
+    they are in the analysis.
+    """
+
+    def initialize(self):
+        self.options.declare("fatigue", desc="rawt.fatigue.RotorFatigue")
+        self.options.declare("outputs", desc="list of (name, kind)")
+
+    def setup(self):
+        a = self.options["fatigue"]
+        details = {d.name for d in a.details}
+        units = dict(chord="m", twist="deg", mass="kg/m", flap_stiffness="N*m**2", edge_stiffness="N*m**2", structural_twist="deg", pitch="deg")
+        self._names = {k: k + "_factors" if k in details else k for k in a.x}
+        for k, v in a.design.items():
+            self.add_input(self._names[k], v, units=units.get(k))
+        res = a.run()
+        for name, kind in self.options["outputs"]:
+            self.add_output(name + "_" + kind, res[name, kind])
+        self.declare_partials("*", "*")
+
+    def _set(self, inputs):
+        a = self.options["fatigue"]
+        new = {k: inputs[n] for k, n in self._names.items()}
+        if any(not np.array_equal(v, new[k]) for k, v in a.x.items()):
+            a.set(**new)
+
+    def compute(self, inputs, outputs):
+        self._set(inputs)
+        res = self.options["fatigue"].run()
+        for name, kind in self.options["outputs"]:
+            outputs[name + "_" + kind] = res[name, kind]
+
+    def compute_partials(self, inputs, partials):
+        self._set(inputs)
+        J = self.options["fatigue"].derivatives(self.options["outputs"])
+        for (o, k), v in J.items():
+            partials["{}_{}".format(*o), self._names[k]] = v.reshape(-1, inputs[self._names[k]].size)
+
+
 class PlatformMass(om.ExplicitComponent):
     """Mass of the structure of a floating platform, without ballast, from the inputs of `TurbineResponse` for its members."""
 

@@ -11,6 +11,23 @@ SUPPORTS = ("onshore", "monopile", "floating")
 
 
 @dataclass
+class BladeStructure:
+    """Masses and stiffness along a blade, linear between the positions."""
+
+    grid: np.ndarray  # from 0 at the root to 1 at the tip
+    mass: np.ndarray  # kg/m
+    flap_stiffness: np.ndarray  # N m^2, against bending across the direction of the twist
+    edge_stiffness: np.ndarray
+    twist: np.ndarray  # deg, of these directions, as the twist of the chord
+    cross_stiffness: np.ndarray = None  # between the two directions
+    damping: float = 0.005  # ratio to critical damping
+
+    def __post_init__(self):
+        if self.cross_stiffness is None:
+            self.cross_stiffness = np.zeros(len(self.grid))
+
+
+@dataclass
 class Blade:
     """Outer shape of a blade at its sections, and the airfoil tables of each section."""
 
@@ -28,6 +45,7 @@ class Blade:
     cl: np.ndarray  # (section, alpha, Re)
     cd: np.ndarray
     cm: np.ndarray
+    structure: BladeStructure | None = None
 
 
 @dataclass
@@ -43,6 +61,7 @@ class Rotor:
     rated_power: float | None = None
     rated_speed: float | None = None  # rpm
     inertia: float | None = None  # of blades and hub about the shaft
+    hub_mass: float = 0.0  # without the blades, only for loads in the shaft
     generator_inertia: float = 0.0  # on the side of the rotor: times the gear ratio squared
     efficiency: float = 1.0  # electrical power / power of the rotor
     tip_speed_ratio: float | None = None  # below rated power, None: the one with the most power

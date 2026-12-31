@@ -41,7 +41,7 @@ What the comparison showed:
   side-side loads against the rigid model, by 4 to 20%, and against the full model by 29% at 8 m/s, but 10% on the low side at 20 m/s. That is worse than before at 14 m/s (1.19 instead of 1.11 for fatigue). `speed_changes=False` switches this off.
 - **Close to rated wind speed** a linear model overestimates the largest loads (25% at 8 m/s), because the real thrust stops growing at rated power. The mean is
   too large for the same reason.
-- **Flexible blades** increase the accelerations at the top of the tower by 25 to 30% at 14 and 20 m/s, which RAWT does not reproduce yet.
+- **Flexible blades** increase the accelerations at the top of the tower by 25 to 30% at 14 and 20 m/s. This table is for rigid blades in RAWT; with `blade_shapes=4` it reproduces them, see *Blades and drivetrain*.
 
 ## Monopile: IEA 15 MW
 
@@ -97,7 +97,69 @@ What the comparison showed:
 - **Fore-aft at 8 m/s:** the standard deviation is 15% (rigid) to 22% (full) too low, but fatigue only 0 to 11%, which
   points to the slow changes of the wind.
 - **The filter of the measured speed matters fore-aft.** With it the standard deviation and fatigue at 14 and 20 m/s are 2 to 8% too low for the rigid model, instead of 7 to 13%, and 6 to 10% for the full one.
-- **Flexible blades** increase the side-side accelerations at the top of the tower by 35 to 53%, which RAWT does not reproduce.
+- **Flexible blades** increase the side-side accelerations at the top of the tower by 35 to 53%, which RAWT reproduces with `blade_shapes=4, multiples=8`, see *Blades and drivetrain*.
+
+## Blades and drivetrain: IEA 3.4 MW on land and IEA 15 MW on a monopile
+
+Reference: the same turbines and conditions as above, six seeds each, with rigid blades and with flexible blades (*flex*), both with steady aerodynamics, and *full*, with flexible blades, dynamic inflow and unsteady airfoils.
+The numbers are in `tests/data/openfast_blades.json`, and `tests/test_fatigue.py` checks RAWT against them.
+
+RAWT divided by OpenFAST *flex*, with `blade_shapes=4, multiples=8`: standard deviation / damage equivalent load (exponent 10 for the blades, 4 for the rest; displacements of the tip: standard deviation only).
+
+| Load | Land, 8 m/s | Land, 14 m/s | Land, 20 m/s | Monopile, 8 m/s | Monopile, 14 m/s | Monopile, 20 m/s |
+|---|---|---|---|---|---|---|
+| Blade root, edgewise | 1.02 / 1.02 | 1.01 / 1.00 | 1.02 / 0.99 | 1.01 / 1.00 | 1.01 / 1.00 | 1.00 / 0.98 |
+| Blade root, flapwise | 1.24 / 1.48 | 0.98 / 1.02 | 1.00 / 1.02 | 0.92 / 1.09 | 1.01 / 1.09 | 0.97 / 1.01 |
+| Blade at 31%, edgewise | 1.02 / 1.00 | 1.02 / 1.03 | 1.02 / 0.99 | 1.01 / 0.97 | 1.01 / 1.00 | 1.01 / 0.96 |
+| Blade at 31%, flapwise | 1.28 / 1.54 | 0.95 / 1.01 | 0.98 / 1.05 | 0.96 / 1.13 | 1.00 / 1.10 | 0.94 / 1.00 |
+| Blade at 61%, edgewise | 1.06 / 1.07 | 1.03 / 1.02 | 1.03 / 1.00 | 1.03 / 1.00 | 1.04 / 1.05 | 1.05 / 1.04 |
+| Blade at 61%, flapwise | 1.30 / 1.52 | 0.93 / 1.00 | 0.96 / 1.03 | 0.97 / 1.13 | 1.00 / 1.09 | 0.92 / 0.95 |
+| Thrust | 1.13 / 1.24 | 0.94 / 1.04 | 1.00 / 1.00 | 0.84 / 0.99 | 0.94 / 0.99 | 0.92 / 0.96 |
+| Shaft, side force | 0.98 / 1.04 | 1.19 / 1.42 | 1.09 / 1.21 | 0.94 / 0.85 | 0.98 / 0.94 | 0.96 / 0.92 |
+| Shaft, vertical force | 1.09 / 0.96 | 0.99 / 1.00 | 1.00 / 1.03 | 1.04 / 1.05 | 1.09 / 1.18 | 1.05 / 1.13 |
+| Torque | 0.94 / 1.22 | 0.84 / 0.90 | 0.93 / 0.96 | 0.82 / 0.90 | 1.13 / 1.14 | 0.87 / 0.91 |
+| Hub, tilt moment | 1.24 / 1.27 | 1.02 / 1.12 | 1.07 / 1.11 | 1.09 / 1.19 | 0.97 / 1.09 | 1.00 / 1.06 |
+| Hub, yaw moment | 1.29 / 1.27 | 0.97 / 1.07 | 0.98 / 1.07 | 0.97 / 1.16 | 0.94 / 1.10 | 1.02 / 1.08 |
+| Shaft, bending in the turning frame | 1.33 / 1.22 | 1.00 / 0.97 | 0.99 / 0.96 | 1.08 / 1.04 | 1.00 / 0.97 | 1.01 / 0.98 |
+| Tip, out of plane | 1.26 | 0.94 | 0.99 | 0.93 | 0.98 | 0.93 |
+| Tip, in plane | 0.95 | 1.00 | 0.99 | 0.94 | 0.99 | 0.95 |
+
+What the comparison showed:
+
+- **Blades at 14 and 20 m/s:** standard deviations and fatigue are within 10%, for rigid and for flexible blades. Against *full* the ratios are 0.89 to 1.09.
+- **Turbine on land at 8 m/s:** flapwise fatigue and the bending of the shaft are 20 to 55% too high. The regular load once per revolution is too large: in steady wind, with rigid blades, its amplitude at the root is
+  457 kNm in RAWT and 342 in OpenFAST, but 432 in OpenFAST without its correction for the skewed wake of a tilted rotor, which CCBlade does not have. At 14 and 20 m/s the correction changes little. The random part agrees within 0.4%.
+  This is on the safe side here, but with an exponent of 10 it is 30 to 80 times the damage at this wind speed.
+- **Multiples of the blade passing frequency.** The default of three is enough for blades and towers, but not for shaft forces, torque and the acceleration of the nacelle, which have parts above the third multiple. For the monopile
+  turbine at 14 m/s the fatigue ratio of the torque is 0.35 with three and 1.14 with eight, and that of the side force 0.56 and 0.94. The torque varies by only 0.2% of its mean here, so its errors matter little for the gearbox.
+- **Side force on the shaft on land** is up to 42% too high for fatigue with eight multiples, at 14 m/s, and agrees with three. The reason is not known; closer frequencies change it by at most 1%.
+- **Inertia of the rotor.** The torque of the shaft depends on the difference of large numbers. With blades from the windIO file, whose mass is about 5% less than in the model for OpenFAST, the torque of the 15 MW turbine varied five times too much at first.
+  RAWT now gives the hub what the blades do not have of the inertia of the rotor (option `rotor: {inertia: ...}`).
+- **Shapes.** Four for each blade are enough: six or eight change the results by at most 1.5%.
+- **Regular and random loads together** (`statistics.damage_equivalent_mixed`) agree with counted cycles of simulated signals within 8%. Dirlik's formula alone is up to 55% too high for them.
+
+### Flexible blades and the tower
+
+`blade_shapes=4` with three multiples, against *flex*. The default is rigid blades, which take a quarter of the time or less.
+
+| Turbine | Direction | Fatigue, rigid blades in RAWT (8, 14, 20 m/s) | Fatigue, flexible blades in RAWT |
+|---|---|---|---|
+| Land, ground | fore-aft | 1.13, 1.04, 0.96 | 1.10, 1.05, 0.97 |
+| Land, ground | side-side | 1.11, 1.15, 0.99 | 1.07, 1.07, 0.95 |
+| Monopile, tower foot | fore-aft | 1.01, 0.93, 0.97 | 0.99, 0.95, 0.95 |
+| Monopile, tower foot | side-side | 1.21, 1.06, 0.95 | 1.10, 1.00, 0.93 |
+
+Standard deviation of the acceleration at the top of the tower, against *flex*:
+
+| Turbine | Direction | Rigid blades, 3 multiples | Flexible, 3 multiples | Flexible, 8 multiples |
+|---|---|---|---|---|
+| Monopile | fore-aft | 0.99, 1.05, 1.01 | 0.99, 0.96, 0.98 | 1.03, 1.04, 1.05 |
+| Monopile | side-side | 0.65, 0.63, 0.65 | 0.45, 0.44, 0.50 | 0.89, 0.91, 0.90 |
+| Land | fore-aft | 0.93, 0.86, 0.85 | 1.02, 0.99, 0.97 | |
+| Land | side-side | 1.18, 1.08, 0.97 | 1.15, 1.05, 0.96 | |
+
+Most of the side-side acceleration of the monopile turbine is at 2 to 3 Hz, above the third multiple. Below 1.3 Hz the model with flexible blades is within 6% with three multiples, and that with rigid blades 24 to 40% too high,
+so that its better total comes from two errors that cancel in part.
 
 ## Floating platforms: OC3 spar and VolturnUS-S
 

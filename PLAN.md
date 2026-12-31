@@ -233,7 +233,7 @@ Each stage ends with working examples, checked derivatives, validation and docum
 **Status:** stage 0 is written: `rawt.read` for windIO and RAFT files, `Model.reverse` and `Model.matrices` in gradframe, and
 `Rotor.sensitivities` with its OpenMDAO component in CCBlade. The versions in WISDEM are the same.
 Stage 1 is written for tower design: `rawt.fixed`, OpenMDAO components, `examples/optimize_tower.py`, and the comparison with OpenFAST
-in `docs/validation.md`. Open: derivatives with respect to the blades, wind from the side, flexible blades.
+in `docs/validation.md`. Open: wind from the side.
 Stage 2 is written: waves, linearized drag with derivatives, soil springs, `examples/optimize_monopile.py`. The comparison
 with OpenFAST for the IEA 15 MW monopile is in `docs/validation.md`. Open: currents, side-side response at 8 m/s,
 and comparisons with OpenFAST for a pile in soil and for the IEA 10 and 22 MW turbines.
@@ -246,7 +246,8 @@ uses it. Open: pressures on the hull.
 Strip theory stays the default: it needs no further package, takes a fraction of the time, and is good for spars and for the slow motions in wind. Platforms with large pontoons or
 closely spaced columns, and any optimization of the shape of the hull, should use the panel method.
 Stage 5 has begun. Slow second-order wave forces are written: from a table of WAMIT, or computed by `rawt.slender` from slender-body theory with the added mass of the panel method and the drift
-of the waves far away, with derivatives. Both agree with OpenFAST (`docs/validation.md`). Left out: pairs of waves from different directions, the long tail of the distribution of slow drift, and
+of the waves far away, with derivatives. Both agree with OpenFAST (`docs/validation.md`). Blade modes, and the fatigue of blades, shaft, bedplate, bearings and gearbox, are written, with derivatives with respect to the blades (`rawt.blades`, `rawt.fatigue`, `rawt.wisdem`).
+Open there: skewed wake, torsion of the blades, dynamic inflow, and derivatives of blade loads with respect to the tower. Left out of the wave forces: pairs of waves from different directions, the long tail of the distribution of slow drift, and
 forces at the sum of frequencies.
 
 | Stage | Content | Result |

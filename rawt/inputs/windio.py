@@ -4,7 +4,7 @@ import warnings
 
 import numpy as np
 
-from ..turbine import Blade, Control, Member, Mooring, Rotor, Turbine
+from ..turbine import Blade, BladeStructure, Control, Member, Mooring, Rotor, Turbine
 from .common import STEEL, array, blade_polars, number, read_nacelle, read_site
 
 DEG, RPM = np.pi / 180, np.pi / 30
@@ -148,6 +148,17 @@ def _mooring(m, place):
     return Mooring(points, lines, types)
 
 
+def _blade_structure(b):
+    """From the matrices of the cross sections.  These have x toward the suction side and y toward the trailing edge, and turn with the twist."""
+    own = b["structure"].get("elastic_properties")
+    if not own or "stiffness_matrix" not in own or "inertia_matrix" not in own:
+        return None
+    K, M = own["stiffness_matrix"], own["inertia_matrix"]
+    s = np.unique(np.concatenate((array(K["grid"]), array(M["grid"]))))
+    at = lambda m, k: np.interp(s, array(m["grid"]), array(m[k]))
+    return BladeStructure(s, at(M, "mass"), at(K, "K55"), at(K, "K44"), _at(b["outer_shape"]["twist"], s), -at(K, "K45"))
+
+
 def _rotor(d, n_sections):
     a, c = d["assembly"], d["components"]
     b, hub, nacelle = c["blade"], c["hub"], c["drivetrain"]
@@ -173,7 +184,7 @@ def _rotor(d, n_sections):
     thick = _at(shape["rthick"], x) if "rthick" in shape else None
     alpha, Re, cl, cd, cm = blade_polars(place, names, tables, x, thick)
     blade = Blade(r, _at(shape["chord"], x), _at(shape["twist"], x), _at(axis["x"], x), _at(axis["y"], x), Rhub, Rhub + length, array(axis["x"]["values"])[-1],
-                  array(axis["y"]["values"])[-1], alpha, Re, cl, cd, cm)
+                  array(axis["y"]["values"])[-1], alpha, Re, cl, cd, cm, _blade_structure(b))
     o, u = nacelle["outer_shape"], d.get("control", {})
     upwind = str(a.get("rotor_orientation", "upwind")).lower() == "upwind"
     return Rotor(blade, int(a.get("number_of_blades", 3)), cone, number(o["uptilt"]), number(a["hub_height"]), number(o["overhang"]), upwind,

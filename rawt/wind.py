@@ -124,7 +124,8 @@ def disk_loads(f, gains, r, blades, turns, U, sigma, height, multiples=4, n_angl
     ----------
     f : (n_f,) Hz
     gains : complex (3, n_loads, n_r)
-        load of one blade for a wind of 1 m/s at each radius (not per length), as a sum over j = -1, 0, 1 of gains[j + 1] exp(i j azimuth)
+        load of one blade for a wind of 1 m/s at each radius (not per length), as a sum over j = -1, 0, 1 of gains[j + 1] exp(i j azimuth).
+        Or (5, ...) for j = -2 ... 2
     turns : float
         speed of the rotor (Hz)
     multiples : int
@@ -141,7 +142,9 @@ def disk_loads(f, gains, r, blades, turns, U, sigma, height, multiples=4, n_angl
     distance = np.sqrt(np.maximum(r[:, None, None] ** 2 + r[None, :, None] ** 2 - 2 * r[:, None, None] * r[None, :, None] * np.cos(a), 0))
     top = np.max(f) + multiples * blades * turns
     fc = _coarse(top)
-    pairs = {(k, j): k * blades - j for k in range(-multiples, multiples + 1) for j in (-1, 0, 1)}
+    reach = len(gains) // 2
+    steps = range(-reach, reach + 1)
+    pairs = {(k, j): k * blades - j for k in range(-multiples, multiples + 1) for j in steps}
     orders = sorted({abs(n) for n in pairs.values()})
     cosines = np.cos(np.outer(a, orders)) / n_angles
     c = np.array([coherence(x, distance, U, height) @ cosines for x in fc])  # (f, r, r, order)
@@ -149,8 +152,8 @@ def disk_loads(f, gains, r, blades, turns, U, sigma, height, multiples=4, n_angl
     changes = changes(top) if changes is not None else None
     for k in range(-multiples, multiples + 1):
         values = np.zeros((len(fc),) + S.shape[1:], complex)
-        for j in (-1, 0, 1):
-            g = gains[j + 1]
+        for j in steps:
+            g = gains[j + reach]
             values += np.einsum("ar,frs,bs->fab", g, c[..., orders.index(abs(pairs[k, j]))], g.conj(), optimize=True)
         spectrum = lambda x: Interpolated(fc, values)(x) * (blades**2 * kaimal(np.abs(x), U, sigma, height))[:, None, None]
         shifted = f - k * blades * turns
@@ -159,6 +162,28 @@ def disk_loads(f, gains, r, blades, turns, U, sigma, height, multiples=4, n_angl
         else:
             S += changes.at(shifted, changes(k * blades, spectrum(changes.f)))
     return S
+
+
+def ring_coherence(f, r, blades, turns, U, sigma, height, multiples=3, reach=2, n_angles=64):
+    """What `disk_loads` needs of the wind, for loads whose gains depend on a design.
+
+    With gains[j] (load, r) for j = -reach ... reach, the spectrum of the loads is the sum over the shifts k and over j of
+
+        basis[k] (f, coarse f) applied to gains[j] coherence[k][j] (coarse f, r, r) gains[j]^H.
+
+    The gains are here those for the sum over all blades.
+    """
+    a = 2 * np.pi * (np.arange(n_angles) + 0.5) / n_angles
+    distance = np.sqrt(np.maximum(r[:, None, None] ** 2 + r[None, :, None] ** 2 - 2 * r[:, None, None] * r[None, :, None] * np.cos(a), 0))
+    fc = _coarse(np.max(f) + multiples * blades * turns)
+    shifts = np.arange(-multiples, multiples + 1)
+    orders = np.abs(shifts[:, None] * blades - np.arange(-reach, reach + 1))
+    use, place = np.unique(orders, return_inverse=True)
+    c = np.array([coherence(x, distance, U, height) @ (np.cos(np.outer(a, use)) / n_angles) for x in fc])
+    c = np.moveaxis(c, 3, 0)[place.reshape(orders.shape)]
+    spline = Interpolated(fc, np.eye(len(fc)))
+    at = [f - k * blades * turns for k in shifts]
+    return fc, c, [spline(x) * kaimal(x, U, sigma, height)[:, None] * blades**2 for x in at]
 
 
 def line_loads(f, z, U, sigma, height):

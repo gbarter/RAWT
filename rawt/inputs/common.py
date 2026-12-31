@@ -8,10 +8,10 @@ import numpy as np
 import yaml
 from scipy.interpolate import PchipInterpolator
 
-from ..turbine import Case, NacelleAssembly, Waves
+from ..turbine import BladeStructure, Case, NacelleAssembly, Waves
 
 STEEL = dict(E=2.0e11, nu=0.3, rho=7850.0)
-KNOWN = ("site", "cases", "frequencies", "rna", "rotor", "control", "tower", "monopile", "platform")
+KNOWN = ("site", "cases", "frequencies", "rna", "rotor", "blade", "control", "tower", "monopile", "platform")
 # Fine between grid points for angles at which rotors operate
 ALPHA = np.unique(np.concatenate((np.linspace(-180, -30, 51), np.linspace(-30, 30, 121), np.linspace(30, 180, 51))))
 
@@ -111,6 +111,17 @@ def read_nacelle(r):
     return NacelleAssembly(number(r["mass"]), array(r.get("cg", 0.0), 3), np.append(array(r.get("inertia", 0.0), np.shape(r.get("inertia")) or 3), np.zeros(6))[:6])
 
 
+def read_blade_structure(b):
+    """Masses and stiffness of a blade from a dictionary with the names of `BladeStructure`."""
+    unknown = set(b) - {f.name for f in fields(BladeStructure)}
+    if unknown:
+        raise ValueError("unknown entries of the blade: {}".format(", ".join(sorted(unknown))))
+    b = {k: number(v) if k == "damping" else array(v) for k, v in b.items()}
+    if any(v.shape != b["grid"].shape for k, v in b.items() if k != "damping") or b["grid"][0] != 0 or b["grid"][-1] != 1 or np.any(np.diff(b["grid"]) <= 0):
+        raise ValueError("the grid of the blade must grow from 0 to 1, with a value of each property at each position")
+    return BladeStructure(**b)
+
+
 def merge(turbine, options):
     """Values of the options replace those of the file."""
     unknown = set(options) - set(KNOWN)
@@ -122,6 +133,10 @@ def merge(turbine, options):
         turbine.frequencies = read_frequencies(options["frequencies"])
     if "rna" in options:
         turbine.nacelle = read_nacelle(options["rna"])
+    if "blade" in options:
+        if turbine.rotor is None:
+            raise ValueError("the turbine has no rotor for the blade")
+        turbine.rotor.blade.structure = read_blade_structure(options["blade"])
     for part in ("rotor", "control"):
         for k, v in options.get(part, {}).items():
             target = getattr(turbine, part)

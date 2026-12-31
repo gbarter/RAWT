@@ -1,10 +1,14 @@
 """Analysis of a turbine that stands on the ground: on land or on a monopile."""
 
+from dataclasses import replace
+
 import numpy as np
 
 from . import statistics, wind
 from .aero import RotorModel
+from .blades import Bending, BladeModel
 from .response import Response, RotorDynamics, frequency_grid
+from .tape import Var
 from .tower import TowerModel
 
 
@@ -27,10 +31,13 @@ class Fixed:
     frequencies : array_like (Hz), optional
         by default those of the turbine, or `response.frequency_grid()`
     n_azimuth, tower_shadow, multiples
-        see `aero.RotorModel`; and the number of multiples of the blade passing frequency for turbulence
+        see `aero.RotorModel`; and the number of multiples of the blade passing frequency for turbulence.
+        Three are enough for towers.  Loads of the drivetrain and accelerations of the nacelle need about 8, with flexible blades
     speed_changes : bool
         the turbulence changes the speed of the rotor, which spreads the loads at multiples of the speed over a range of frequencies: see
         `wind.SpeedChanges`.  The changes are those with a tower that does not move
+    blade_shapes : int
+        number of shapes in which each blade can bend, see `blades.BladeModel`.  0: the blades are rigid
     """
 
     supports = ("onshore", "monopile")
@@ -38,7 +45,7 @@ class Fixed:
     copies = 1  # of each load case in the tower model, for other mean loads
 
     def __init__(self, turbine, damping=0.01, slope=4.0, duration=600.0, n_elements=20, frequencies=None, n_azimuth=36, tower_shadow=True, multiples=3,
-                 periodic=True, speed_changes=True):
+                 periodic=True, speed_changes=True, blade_shapes=0):
         if turbine.support not in self.supports:
             raise ValueError("this analysis is for turbines with the support {}, not {}".format(" or ".join(self.supports), turbine.support))
         if not turbine.cases:
@@ -55,6 +62,15 @@ class Fixed:
         self.operations = [self.rotor.operation(c.wind_speed, c.status) for c in turbine.cases]
         self.hub_loads = [self.rotor.hub_loads(op) for op in self.operations]
         self.sigma = [wind.deviation(c.wind_speed, c.turbulence) for c in turbine.cases]
+        self.blades, self._bending = None, [None] * len(self.operations)
+        if blade_shapes:
+            self.blades = BladeModel(self.rotor, n_shapes=blade_shapes)
+            for q, (op, h) in enumerate(zip(self.operations, self.hub_loads)):
+                if op.Omega > 0:
+                    linear = self.blades.linear(op, {k: Var(v) for k, v in self.blades.design.items()}, Var(np.radians(op.pitch)))
+                    k = self.blades.rows
+                    self._bending[q] = Bending(linear, k)
+                    self.hub_loads[q] = replace(h, gains=3 / turbine.rotor.n_blades * linear.gains.value[:, :k], harmonics=linear.lines.value[:k, 1:].T)
         self.tower = TowerModel(turbine, [h.mean for h in self.hub_loads] * self.copies, [c.wind_speed for c in turbine.cases] * self.copies, n_elements)
         self._spectra = {}
         self._result = None
@@ -70,23 +86,23 @@ class Fixed:
 
     def _case(self, q, copy=0):
         op, h = self.operations[q], self.hub_loads[q]
-
         turns = op.Omega / 60 * self.turbine.rotor.n_blades * np.arange(1, len(h.harmonics) + 1)
         lines = h.harmonics if self.periodic else np.zeros_like(h.harmonics)
         if q not in self._spectra:  # they do not depend on the tower
-            self._spectra[q] = self._wind_loads(h, self.sigma[q], lines, turns) if self.sigma[q] > 0 else (None, lines)
+            self._spectra[q] = self._wind_loads(q, self.sigma[q], lines, turns) if self.sigma[q] > 0 else (None, lines)
         S, lines = self._spectra[q]
         number = q + copy * len(self.operations)
-        return self._response(number, self.tower, number, lambda w: RotorDynamics(self.turbine, h, self.tower.hub, w), self.f, S,
+        return self._response(number, self.tower, number, lambda w: RotorDynamics(self.turbine, h, self.tower.hub, w, blades=self._bending[q]), self.f, S,
                         (lines, turns), self.sigma[q], self.damping, self.turbine.cases[q].waves if self.turbine.site.depth else ())
 
-    def _wind_loads(self, h, sigma, lines, turns):
+    def _wind_loads(self, q, sigma, lines, turns):
         """Spectrum of the loads at the hub at the frequencies `f`, and what remains of the periodic loads."""
+        h = self.hub_loads[q]
         if not (self.speed_changes and h.operation.Omega > 0 and self.turbine.rotor.inertia):
             return self.rotor.wind_spectrum(self.f, h, sigma, self.multiples), lines
 
         def speed(f):
-            g = RotorDynamics(self.turbine, h, self.tower.hub, 2 * np.pi * f).speed_load
+            g = RotorDynamics(self.turbine, h, self.tower.hub, 2 * np.pi * f, blades=self._bending[q]).speed_load
             return np.einsum("wi,wij,wj->w", g, self.rotor.wind_spectrum(f, h, sigma, 1), g.conj()).real
 
         made = []

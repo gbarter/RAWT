@@ -4,7 +4,7 @@ The moments are m_n = integral of f^n S(f) df for n = 0, 1, 2 and 4, with f in H
 """
 
 import numpy as np
-from scipy.special import gamma
+from scipy.special import gamma, hyp1f1
 
 ORDERS = (0, 1, 2, 4)
 EULER = 0.5772156649015329
@@ -80,3 +80,29 @@ def peak_factor(m, duration, derivatives=False):
         return g
     dn = np.where(still | (np.sqrt(m2 / m0) * duration <= 2.0), 0.0, (1 - EULER / a**2) / a)  # d g / d log n
     return g, np.array([-0.5 * dn / m0, 0 * m0, 0.5 * dn / m2, 0 * m0])
+
+
+def damage_equivalent_mixed(m, d, k, frequency=1.0, derivatives=False):
+    """`damage_equivalent` for a random load with moments m plus loads that repeat regularly with moments d (4, ...).
+
+    The formula of Dirlik takes everything as random.  That is corrected by the ratio of the mean of the k-th power of the size of a slowly
+    varying sine wave with random parts (Rice distribution) to that of a random load with the same variance.  It is exact for a random load of narrow band, and
+    for a single sine wave.  Counted cycles of simulated signals differ by up to 7%.
+    """
+    m, d = np.asarray(m, float), np.asarray(d, float)
+    m = np.maximum(m, 1e-12 * d)
+    D = damage_equivalent(m + d, k, frequency, derivatives)
+    m0, d0 = np.where(m[0] + d[0] > 0, m[0], 1.0), d[0]
+    K = d0 / m0
+    F = hyp1f1(-k / 2, 1, -K)
+    y = F / (1 + K) ** (k / 2)
+    if not derivatives:
+        return D * y ** (1 / k)
+    D, J = D
+    factor = y ** (1 / k)
+    dF = k / 2 * hyp1f1(1 - k / 2, 2, -K)
+    slope = factor * (dF / F - k / 2 / (1 + K)) / k  # by K
+    by_m, by_d = J * factor, J * factor
+    by_m[0] -= D * slope * K / m0
+    by_d[0] += D * slope / m0
+    return D * factor, by_m, by_d

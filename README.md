@@ -21,7 +21,8 @@ J = a.derivatives(["moment_del"])         # exact, with respect to diameter, thi
 
 Included: turbulence with the spectrum and coherence of IEC 61400-1 as seen by turning blades, blade element momentum loads and
 their derivatives (CCBlade), pitch and torque control with the filters of ROSCO, random changes of the rotor's speed, tower shadow and shear, gyroscopic loads, tower drag, geometric stiffness.
-Not included: flexible blades, dynamic inflow, wind from the side, lateral and vertical turbulence, transients such as gusts and shutdowns.
+Blades are rigid by default; `Onshore(t, blade_shapes=4)` lets them bend, which matters for the acceleration of the nacelle, for blades and the drivetrain.
+Not included: dynamic inflow, wind from the side, lateral and vertical turbulence, transients such as gusts and shutdowns.
 
 `rawt.omdao` has OpenMDAO components, and `examples/optimize_tower.py` uses them to find the lightest tower with limits on fatigue, stress and
 frequency, in under a minute.
@@ -80,6 +81,26 @@ J["platform_std", "outer_column1_outer"]                  # (case, motion, value
 `examples/optimize_floating.py` moves and resizes the outer columns of the VolturnUS-S together with the walls of the tower, for the lowest mass of steel.
 Two natural frequencies that are almost the same, such as surge and sway, have derivatives that change suddenly: use their sum or limits on both.
 
+## Blades and drivetrain
+
+```python
+from rawt.fatigue import Bearing, Detail, Gearbox, RotorFatigue, shaft_factors, two_bearings
+
+a = Onshore(turbine, blade_shapes=4, multiples=8)         # or Monopile, Floating; the blades bend in 4 shapes each
+f = RotorFatigue(a, details, bearings, Gearbox(), sections=(0.0, 0.5))
+r = f.run()
+r["root", "del"], r["root", "damage"]                     # damage equivalent loads in each load case, and damage in the lifetime
+r["bearing 1", "life"], r["gearbox", "equivalent"]        # years, Nm
+J = f.derivatives([("root", "damage")])                   # exact, with respect to chord, twist, mass and stiffness of the blade, pitch and the factors
+```
+
+A `Detail` is a stress, or a load, as a sum of loads at the hub (bedplate), in the turning shaft or in sections of a blade. The factors come from a model of the part. `rawt.wisdem` makes them from results of WISDEM for spar caps, trailing edges
+and the bedplate, and `shaft_factors` for a shaft. Included: weight of the blades, wind shear and tower shadow, which repeat with each revolution, together with turbulence and the motion of tower and controller; mean stress of laminates; life of
+bearings (ISO 281) and an equivalent torque for gears (ISO 6336). `rawt.omdao.RotorFatigue` is the OpenMDAO component, and `examples/rotor_fatigue.py` an example, which takes about a minute.
+Strengths and S-N curves are inputs that RAWT cannot check.
+Not included: torsion of the blades, skewed wake, dynamic inflow, starts, stops, faults and yaw error. It needs three blades. The derivatives with respect to the blades keep the tower, and the mean thrust on it, constant.
+Mass and stiffness of the blades come from the windIO file, or from the option `blade`; see `docs/validation.md` for comparisons with OpenFAST.
+
 ## Input
 
 ```python
@@ -98,7 +119,8 @@ has no place for the site, load cases, frequencies, and the mass of the rotor an
 site: {shear: 0.2, rho_air: 1.225}
 frequencies: {min: 0.002, max: 0.5}          # Hz
 rna: {mass: 1.7e5, cg: [-1.6, 0.0, 1.2], inertia: [2.9e7, 1.8e7, 1.8e7, 0, 0, 0]}
-rotor: {inertia: 2.87e7, generator_inertia: 9.9e6, efficiency: 0.94}     # both inertias about the rotor's shaft
+rotor: {inertia: 2.87e7, generator_inertia: 9.9e6, efficiency: 0.94, hub_mass: 8239}     # both inertias about the rotor's shaft
+blade: {grid: [...], mass: [...], flap_stiffness: [...], edge_stiffness: [...], twist: [...], damping: 0.03}     # if windIO has no elastic_properties, see examples/onshore.yaml
 control:                                     # gains and filters of ROSCO; corners in rad/s
   constant_power: false
   speed_filter: 1.0                          # F_LPFCornerFreq; with speed_damping (F_LPFDamping) of second order, else of first order

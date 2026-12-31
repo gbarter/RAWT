@@ -36,10 +36,10 @@ class RotorDynamics:
     """Forces at the top of the tower from its motion, with the speed of the rotor and the controller eliminated.
 
     Rows are frequencies w (rad/s).  `impedance` (n, 6, 6): force that resists the motion of the top.  `transfer` (n, 6, 6): from the
-    loads of the wind at the hub to the forces at the top.
+    loads of the wind at the hub to the forces at the top.  With flexible blades (`blades`, see `blades.Bending`) there are also loads on their shapes.
     """
 
-    def __init__(self, turbine, hub_loads, hub, w, free_speed=True):
+    def __init__(self, turbine, hub_loads, hub, w, free_speed=True, blades=None):
         r, op = turbine.rotor, hub_loads.operation
         s = 1j * w[:, None, None]
         axis = hub_loads.axis
@@ -47,17 +47,26 @@ class RotorDynamics:
         J = (r.inertia or 0.0) if turns else 0.0
         if turns and free_speed and not r.inertia:
             raise ValueError("the inertia of the rotor about its shaft is needed: option rotor: {inertia: ...} (kg m^2)")
-        C = -hub @ hub_loads.velocity @ hub.T
-        C[3:, 3:] -= cross_matrix(axis) * J * op.Omega * np.pi / 30  # gyroscopic moment: rotation of the top x spin
-        # the thrust turns with the nacelle, and the wind comes from another direction
+        # loads at the hub by its velocity, and by changes of speed and pitch
+        velocity, speed, pitch, bend = hub_loads.velocity, hub_loads.speed[None], hub_loads.pitch[None], None
+        turning = np.zeros((6, 6))  # the wind comes from another direction
+        turning[:, 3:] = hub_loads.wind @ cross_matrix([op.U, 0, 0])
+        if blades is not None:
+            more, bend = blades(w)
+            velocity, speed, pitch = velocity + more[:, :, :6] / s, speed + more[:, :, 6], pitch + more[:, :, 7]
+        C = -hub @ velocity @ hub.T
+        C[..., 3:, 3:] -= cross_matrix(axis) * J * op.Omega * np.pi / 30  # gyroscopic moment: rotation of the top x spin
+        # the thrust turns with the nacelle
         F = hub @ hub_loads.mean
         K = np.zeros((6, 6))
         K[:3, 3:] = cross_matrix(F[:3])
-        K[:, 3:] += hub @ hub_loads.wind @ -cross_matrix([op.U, 0, 0])
+        K -= hub @ turning
         self.impedance = s * C + K
-        self.transfer = np.broadcast_to(hub, (len(w), 6, 6)).astype(complex)
+        gather = np.broadcast_to(np.eye(6), (len(w), 6, 6)) if bend is None else np.concatenate((np.broadcast_to(np.eye(6), (len(w), 6, 6)), bend), axis=2)
+        n = gather.shape[2]
+        self.transfer = (hub @ gather).astype(complex)
         self.speed_motion = np.zeros((len(w), 6), complex)  # speed of the rotor per motion of the top, and per load at the hub
-        self.speed_load = np.zeros((len(w), 6), complex)
+        self.speed_load = np.zeros((len(w), n), complex)
         self.pitch = np.zeros(len(w), complex)  # per speed
         self.torque = np.zeros(len(w), complex)
         self.pitch_motion = np.zeros((len(w), 6), complex)  # pitch per motion of the top, apart from that by the speed
@@ -69,12 +78,12 @@ class RotorDynamics:
         # by the speed of the rotor
         inertia = np.zeros((len(w), 6), complex)
         inertia[:, 3:] = (1j * w * J)[:, None] * axis
-        by_speed = inertia - (hub_loads.speed + self.pitch[:, None] * hub_loads.pitch) @ hub.T  # resisting force at the top
+        by_speed = inertia - (speed + self.pitch[:, None] * pitch) @ hub.T  # resisting force at the top
         # the generator turns within the nacelle: its inertia resists changes of speed, but not motions of the tower
-        own = 1j * w * (J + r.generator_inertia) - q @ hub_loads.speed - self.pitch * (q @ hub_loads.pitch) + self.torque
-        motion = -(w**2 * J)[:, None] * np.concatenate((np.zeros(3), axis)) - 1j * w[:, None] * (q @ hub_loads.velocity @ hub.T) - (q @ hub_loads.pitch) * self.pitch_motion
-        self.speed_motion, self.speed_load = -motion / own[:, None], q / own[:, None]
-        self.impedance = self.impedance + by_speed[:, :, None] * self.speed_motion[:, None, :] - (hub @ hub_loads.pitch)[:, None] * self.pitch_motion[:, None, :]
+        own = 1j * w * (J + r.generator_inertia) - speed @ q - self.pitch * (pitch @ q) + self.torque
+        motion = -(w**2 * J)[:, None] * q - 1j * w[:, None] * (q @ velocity @ hub.T) - q @ turning - (pitch @ q)[:, None] * self.pitch_motion
+        self.speed_motion, self.speed_load = -motion / own[:, None], q @ gather / own[:, None]
+        self.impedance = self.impedance + by_speed[:, :, None] * self.speed_motion[:, None, :] - (pitch @ hub.T)[:, :, None] * self.pitch_motion[:, None, :]
         self.transfer = self.transfer - by_speed[:, :, None] * self.speed_load[:, None, :]
 
 
@@ -127,7 +136,7 @@ class Response:
     def __init__(self, tower, case, dynamics, f, hub_spectrum, harmonics, sigma, damping, waves=()):
         self.tower, self.case, self.dynamics, self.damping, self.sigma = tower, case, dynamics, damping, sigma
         lines, at = harmonics
-        use = [i for i in range(len(at)) if at[i] > 0 and np.any(lines[i])]
+        use = [i for i in range(len(at)) if at[i] > 0]
         self.f = np.concatenate((f, [at[i] for i in use]))
         self.weight = np.concatenate((trapezoid(f), np.ones(len(use))))
         self.w = 2 * np.pi * self.f
@@ -135,18 +144,19 @@ class Response:
         self.rotor = dynamics(self.w)
         n, nd, dry = len(f), len(tower.dry), tower.dry
         U, height = tower.U[case], tower.turbine.rotor.hub_height
-        self.first = first = 6 + nd + self.n_slow  # number of the loads before those of the waves
+        self.nh = nh = 6 if hub_spectrum is None else hub_spectrum.shape[1]
+        self.first = first = nh + nd + self.n_slow  # number of the loads before those of the waves
         S = np.zeros((len(self.f), first + len(waves), first + len(waves)), complex)
         if hub_spectrum is not None:
-            S[:n, :6, :6] = hub_spectrum
+            S[:n, :nh, :nh] = hub_spectrum
         if sigma > 0:  # the wind at the elements of the tower; it is taken as independent of that at the rotor
-            S[:n, 6:6 + nd, 6:6 + nd] = wind.line_loads(f, 0.5 * (tower.z[dry] + tower.z[dry + 1]) - tower.ground, np.max(U), sigma, height)
+            S[:n, nh:nh + nd, nh:nh + nd] = wind.line_loads(f, 0.5 * (tower.z[dry] + tower.z[dry + 1]) - tower.ground, np.max(U), sigma, height)
         for k, i in enumerate(use):
-            S[n + k, :6, :6] = 0.5 * np.outer(lines[i], lines[i].conj())
+            S[n + k, :nh, :nh] = 0.5 * np.outer(lines[i], lines[i].conj())
         for k, x in enumerate(waves):
             S[:n, first + k, first + k] = sea.spectrum(f, x)
         if self.n_slow:
-            S[:n, 6 + nd:first, 6 + nd:first] = self.slow_spectrum(f)
+            S[:n, nh + nd:first, nh + nd:first] = self.slow_spectrum(f)
         self.S = S
         self.sea = Sea(tower, waves, self.w)
         self.solve()
@@ -208,8 +218,8 @@ class Response:
         k = np.arange(nI)
         A[:, k, k] += 1j * w[:, None] * (x @ d + 0.5 * y @ d) + 1j * (self._soil @ soil)
         P = np.zeros((nw, nI, self.S.shape[1]), complex)
-        P[:, :6, :6] = self.rotor.transfer
-        P[:, :, 6:6 + nd] = x * d
+        P[:, :6, :self.nh] = self.rotor.transfer
+        P[:, :, self.nh:self.nh + nd] = x * d
         self.Phi_I = self.Phi[self.I]
         m = self.Phi.shape[1]
         R = (self.D @ (self.Phi_I[:, None, :] * self.Phi_I[None, :, :]).reshape(-1, m).T).reshape(nw, nI, nI)
@@ -234,7 +244,7 @@ class Response:
         if not len(self.tower.wet):
             return
         T, w, wet, water = self.tower, self.w, self.tower.wet, self.sea
-        n, nw, at = len(wet), len(w), slice(6 + len(T.dry), None)
+        n, nw, at = len(wet), len(w), slice(self.nh + len(T.dry), None)
         L, D = T.length[wet], T.D[wet]
         W = np.concatenate(self._share[:, :, wet], axis=1)  # nodes from elements: x, then y
         self._W = W
@@ -271,6 +281,19 @@ class Response:
         LB = np.tile(L, 2)[:, None] * B
         A += s * (W @ LB @ W.T)
         P += W @ LB @ U
+
+    def receptance(self, w):
+        """Motion of the top without the rotor at frequencies w (rad/s), which must be among those of the response: by loads on the top (w, 6, 6), and by the
+        loads on the tower and by waves (w, 6, load)."""
+        at = np.array([np.argmin(np.abs(self.w - x)) for x in w])
+        if np.any(np.abs(self.w[at] - w) > 1e-9 * np.abs(w)):
+            raise ValueError("no response at these frequencies")
+        nI = len(self.I)
+        R = (self.D[at] @ (self.Phi_I[:, None, :] * self.Phi_I[None, :, :]).reshape(-1, self.Phi.shape[1]).T).reshape(len(at), nI, nI)
+        A = self.A[at].copy()
+        A[:, :6, :6] -= self.rotor.impedance[at]
+        X = np.linalg.solve(np.eye(nI) + R @ A, np.concatenate((R[:, :, :6], R @ self.P[at][:, :, self.nh:]), axis=2))[:, :6]
+        return X[:, :, :6], X[:, :, 6:]
 
     def _check(self):
         """Warn if the frequencies are too far apart for the resonances."""
@@ -317,7 +340,7 @@ class Response:
         c[:, [0, 1], [0, 1]] = 1.0
         c[:, [2, 3], [0, 1]] = -self.w[:, None] ** 2
         for i, g in ((4, np.ones(nw)), (5, r.pitch), (6, r.torque)):
-            c[:, i], d[:, i, :6] = r.speed_motion * g[:, None], r.speed_load * g[:, None]
+            c[:, i], d[:, i, :self.nh] = r.speed_motion * g[:, None], r.speed_load * g[:, None]
         c[:, 5] += r.pitch_motion
         return self._outputs(c @ self.Phi_I[:6], d)
 
@@ -369,7 +392,7 @@ class Response:
             ql = q[:, o, None] * left
             node = np.sum(ql * right * 1j * w[:, None], axis=0).real
             g = np.zeros((T.n_cases, T.n))
-            g[self.case, T.dry] = -node @ (share_x + 0.5 * share_y) + np.sum((ql @ share_x) * v[:, o, 6:6 + nd], axis=0).real
+            g[self.case, T.dry] = -node @ (share_x + 0.5 * share_y) + np.sum((ql @ share_x) * v[:, o, self.nh:self.nh + nd], axis=0).real
             other = dict(drag=g * T.length)
             if eta:
                 other["by_tip"] = float(np.sum(ql * right * -1j * eta, axis=0).real @ self._soil @ by_tip)
