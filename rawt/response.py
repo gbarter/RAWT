@@ -105,8 +105,8 @@ class Response:
     dynamics : callable
         gives `RotorDynamics` for angular frequencies
     f : (n,) Hz
-    hub_spectrum : callable
-        spectrum of the loads at the hub for frequencies (n, 6, 6), or None
+    hub_spectrum : (n, 6, 6) complex, or None
+        spectrum of the loads at the hub
     harmonics : (k, 6) complex and their frequencies (k,) (Hz)
         periodic loads at the hub
     sigma : float
@@ -138,7 +138,7 @@ class Response:
         self.first = first = 6 + nd + self.n_slow  # number of the loads before those of the waves
         S = np.zeros((len(self.f), first + len(waves), first + len(waves)), complex)
         if hub_spectrum is not None:
-            S[:n, :6, :6] = hub_spectrum(f)
+            S[:n, :6, :6] = hub_spectrum
         if sigma > 0:  # the wind at the elements of the tower; it is taken as independent of that at the rotor
             S[:n, 6:6 + nd, 6:6 + nd] = wind.line_loads(f, 0.5 * (tower.z[dry] + tower.z[dry + 1]) - tower.ground, np.max(U), sigma, height)
         for k, i in enumerate(use):

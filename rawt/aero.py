@@ -184,6 +184,6 @@ class RotorModel:
         return HubLoads(op, average(total), average(C), -average(np.einsum("aklc,akc->akl", D, turn)), average(by_pitch), average(D), gains,
                         np.hypot(self.Z, self.sweep), harmonics, self.axis)
 
-    def wind_spectrum(self, f, hub, sigma, multiples=3):
-        """Spectrum of the loads at the hub (n_f, 6, 6) from turbulence."""
-        return wind.disk_loads(f, hub.gains, hub.r, self.rotor.n_blades, hub.operation.Omega / 60, hub.operation.U, sigma, self.rotor.hub_height, multiples)
+    def wind_spectrum(self, f, hub, sigma, multiples=3, changes=None):
+        """Spectrum of the loads at the hub (n_f, 6, 6) from turbulence; `changes` of the speed: see `wind.disk_loads`."""
+        return wind.disk_loads(f, hub.gains, hub.r, self.rotor.n_blades, hub.operation.Omega / 60, hub.operation.U, sigma, self.rotor.hub_height, multiples, changes=changes)

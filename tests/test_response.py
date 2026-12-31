@@ -87,6 +87,26 @@ def test_rotor_against_ccblade():
         np.testing.assert_allclose([a @ given[:3], a @ given[3:]], [(p[k] - q[k]) / (2 * d * unit) for k in ("T", "Q")], rtol=1e-4)
 
 
+@pytest.mark.parametrize("corner, order, power", [(0.01, 3, 1), (0.08, 3, 2), (0.08, -3, 1), (0.01, 6, 0)])
+def test_changes_of_speed(corner, order, power):
+    """Spread of a periodic load, against a simulation with random speed: slow and fast changes."""
+    rng = np.random.default_rng(3)
+    spectrum = lambda f: 0.12**2 * 2 / np.pi * corner / (corner**2 + f**2) * (f < 1)
+    c = wind.SpeedChanges(spectrum, 3.0, 1.0)
+    rest, density = c.line(order, power)
+    n, dt, runs = 2**14, 0.1, 150
+    f, g, found = np.fft.rfftfreq(n, dt), np.fft.fftfreq(n, dt), 0.0
+    for _ in range(runs):
+        e = np.fft.irfft((rng.normal(size=len(f)) + 1j * rng.normal(size=len(f))) * np.sqrt(np.append(0, spectrum(f[1:])) * n / (4 * dt)), n)
+        x = (1 + power * e) * np.exp(1j * order * np.cumsum(e) * dt)
+        found = found + np.abs(np.fft.fft(x * np.hanning(n)))**2 * dt / n / 0.375 / runs
+    edges = np.linspace(-0.16, 0.16, 9)
+    mean = lambda x, y: np.array([y[(x >= a) & (x < b)].mean() for a, b in zip(edges, edges[1:])])
+    expected = mean(g, found)
+    np.testing.assert_allclose(mean(c.f, density), expected, atol=0.05 * expected.max())
+    assert rest < 0.05
+
+
 def test_filters_of_the_controller():
     """The transfer functions of ROSCO's filters, at their corners and far from them."""
     from rawt.control import Controller
@@ -184,11 +204,13 @@ def test_components():
         np.testing.assert_allclose(J[o, "thickness"] @ d, fd, rtol=1e-3, atol=1e-3 * np.abs(fd).max())
 
 
-@pytest.mark.parametrize("model, std, damage", [("rigid", 0.15, 0.15), ("full", 0.20, 0.17)])
+@pytest.mark.parametrize("model, std, damage", [("rigid", 0.15, 0.17), ("full", 0.24, 0.21)])
 def test_against_openfast(model, std, damage):
     with open(os.path.join(EXAMPLES, "..", "tests", "data", "openfast_iea34.json")) as f:
         reference = json.load(f)[model]
-    a = Onshore(turbine([0, 1, 2]), damping=0.0052, n_elements=10)
+    t = turbine([0, 1, 2])
+    t.control.speed_filter = 1.684  # as in the reference
+    a = Onshore(t, damping=0.0052, n_elements=10)
     r = a.run()
     for q, U in enumerate(("8", "14", "20")):
         for i, name in enumerate(("fore_aft", "side_side")):

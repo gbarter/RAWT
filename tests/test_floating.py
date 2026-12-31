@@ -402,7 +402,7 @@ def test_against_openfast(panels):
         if U != "0":
             x = np.array([r["moment_" + k][q, 0, 1] for k in ("std", "del", "max")]) / 1e6 / c["side_side"][1:]
             assert abs(r["motion_std"][q, 4] * 30 / np.pi / c["rotor_speed_std"] - 1) < 0.12, U
-            assert np.all(np.abs(x - 1) < ([0.17, 0.13, 0.30] if panels else [0.29, 0.46, 0.41])), (U, x)
+            assert np.all(np.abs(x - 1) < ([0.17, 0.13, 0.30] if panels else [0.18, 0.18, 0.31])), (U, x)
         x = np.array([r["moment_" + k][q, 0, 0] for k in ("mean", "std", "del", "max")]) / 1e6 / c["fore_aft"]
         assert np.all(np.abs(x - 1) < ([0.14, 0.2, 0.19, 0.17] if panels else [0.14, 0.28, 0.18, 0.19])), (U, x)
 

@@ -214,11 +214,12 @@ def test_components():
 
 @pytest.mark.parametrize("model, std, damage", [("waves", 0.10, 0.10), ("rigid", 0.17, 0.15), ("full", 0.20, 0.19)])
 def test_against_openfast(model, std, damage):
-    """The differences are explained in docs/validation.md; side-side at 8 m/s is an open point, with its own limit."""
+    """The differences are explained in docs/validation.md; side-side at 8 m/s has its own limit."""
     with open(os.path.join(EXAMPLES, "..", "tests", "data", "openfast_iea15_monopile.json")) as f:
         data = json.load(f)
     speeds = list(data[model])
     t = turbine(soil_shear_modulus=None, gravity=9.81)
+    t.control.speed_filter, t.control.speed_damping = 1.008, 0.7  # as in the reference
     wind = model != "waves"
     t.cases = [Case(float(U) if wind else 0.1, turbulence="B" if wind else 0.0, status="operating" if wind else "parked",
                     waves=[Waves(data["sea"][U]["height"], data["sea"][U]["period"])]) for U in speeds]
@@ -229,7 +230,7 @@ def test_against_openfast(model, std, damage):
             for i, name in enumerate(("fore_aft", "side_side") if wind else ("fore_aft",)):
                 mean, s, d, _ = np.array(data[model][U][place + "_" + name]) * 1e6
                 _, s_error, d_error, _ = np.array(data[model][U][place + "_" + name + "_error"]) * 1e6
-                more = 0.13 if U == "8" else 0.0
+                more = 0.03 if U == "8" else 0.0
                 assert abs(r["moment_mean"][q, e, i] / mean - 1) < 0.16
                 assert abs(r["moment_std"][q, e, i] / s - 1) < std + more + s_error / s
                 assert abs(r["moment_del"][q, e, i] / d - 1) < damage + more + d_error / d

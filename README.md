@@ -20,7 +20,7 @@ J = a.derivatives(["moment_del"])         # exact, with respect to diameter, thi
 ```
 
 Included: turbulence with the spectrum and coherence of IEC 61400-1 as seen by turning blades, blade element momentum loads and
-their derivatives (CCBlade), pitch and torque control, tower shadow and shear, gyroscopic loads, tower drag, geometric stiffness.
+their derivatives (CCBlade), pitch and torque control with the filters of ROSCO, random changes of the rotor's speed, tower shadow and shear, gyroscopic loads, tower drag, geometric stiffness.
 Not included: flexible blades, dynamic inflow, wind from the side, lateral and vertical turbulence, transients such as gusts and shutdowns.
 
 `rawt.omdao` has OpenMDAO components, and `examples/optimize_tower.py` uses them to find the lightest tower with limits on fatigue, stress and

@@ -5,6 +5,7 @@ nearly average out over a rotor.
 """
 
 import numpy as np
+from scipy.fft import fft, ifft, next_fast_len
 from scipy.interpolate import CubicSpline
 
 CLASSES = {"A+": 0.18, "A": 0.16, "B": 0.14, "C": 0.12}
@@ -49,7 +50,70 @@ class Interpolated:
         return self._s(np.log(np.abs(f) + 1e-3))
 
 
-def disk_loads(f, gains, r, blades, turns, U, sigma, height, multiples=4, n_angles=64):
+class SpeedChanges:
+    """What random changes of the speed of the rotor do to loads at multiples of its speed.
+
+    The azimuth of the rotor is a steady rotation and a random angle p(t), so that a load at n times the speed has the factor exp(i n p(t)).
+    Its amplitude changes too, by the factor 1 + m e(t), if it is proportional to the power m of the speed and e is the relative change of
+    speed.  For normally distributed changes that are independent of the wind at the blades, this multiplies the correlation function of the load by
+
+        exp(-n^2 D / 2) ((1 + i m n D' / (2 W))^2 + m^2 D'' / (2 W^2))
+
+    where W is the mean speed, D(t) the variance of the change of p in the time t, and D' and D'' its derivatives.  Loads then spread around
+    their frequencies, whether the changes of speed are slow or fast, and are larger above them than below.
+
+    Parameters
+    ----------
+    spectrum : callable
+        one-sided spectrum of the speed ((rad/s)^2/Hz) at frequencies (Hz)
+    top : float
+        highest frequency (Hz) of the loads
+    mean : float
+        speed (rad/s)
+    step, high : float
+        distance of the frequencies (Hz), and the highest one of the changes of speed that count
+    """
+
+    def __init__(self, spectrum, top, mean, step=5e-4, high=1.0):
+        half = next_fast_len(int(np.ceil(1.05 * top / step)))
+        self.step, self.n = step, 2 * half
+        self.f = step * np.arange(-half, half)  # Hz
+        g = step * np.arange(1, min(half, int(high / step)))
+        S = spectrum(g)
+        w = 2 * np.pi * g
+        transform = lambda x: fft(np.concatenate(([0.0], x * step, np.zeros(self.n - len(g) - 1))))
+        time = np.fft.fftfreq(self.n) / step
+        # and the changes slower than the first frequency
+        slow = 0.5 * step * S[0]
+        self.variance = 2 * (np.sum(S / w**2) * step - transform(S / w**2).real) + slow * time**2  # D
+        self.first = (-transform(S / w).imag + slow * time) / mean  # D' / (2 W)
+        self.second = (transform(S).real + slow) / mean**2  # D'' / (2 W^2): the correlation function of e
+
+    def factor(self, order, power):
+        """Of the correlation function, for loads at a multiple `order` of the speed that are proportional to a power of it."""
+        return np.exp(-0.5 * order**2 * self.variance) * ((1 + 1j * power * order * self.first) ** 2 + power**2 * self.second)
+
+    def __call__(self, order, values):
+        """Spectrum at the frequencies `f` around a multiple `order` of the speed, from that at constant speed.  The forces on a blade by
+        changes of the wind are proportional to the speed."""
+        factor = self.factor(order, 1)
+        return np.fft.fftshift(fft(ifft(np.fft.ifftshift(values, axes=0), axis=0) * factor[:, None, None], axis=0), axes=0)
+
+    def line(self, order, power=1):
+        """Part of the power of a periodic load that stays at its frequency, and the density of the rest at the frequencies `f`."""
+        factor = self.factor(order, power)
+        rest = np.mean(factor[3 * self.n // 8:self.n // 2].real)
+        return rest, np.maximum(np.fft.fftshift(fft(factor - rest).real) / (self.n * self.step), 0)
+
+    def at(self, f, values):
+        """Values for the frequencies `f` of this object at others."""
+        x = np.clip((np.asarray(f) - self.f[0]) / self.step, 0, self.n - 1.001)
+        i = x.astype(int)
+        x = (x - i).reshape((-1,) + (1,) * (values.ndim - 1))
+        return values[i] * (1 - x) + values[i + 1] * x
+
+
+def disk_loads(f, gains, r, blades, turns, U, sigma, height, multiples=4, n_angles=64, changes=None):
     """Spectrum of the loads at the hub from a turbulent field that the blades of a rotor pass through.
 
     The wind on a circle of radius r is a sum of harmonics around the circle, which are independent of each other.  A blade that
@@ -65,6 +129,8 @@ def disk_loads(f, gains, r, blades, turns, U, sigma, height, multiples=4, n_angl
         speed of the rotor (Hz)
     multiples : int
         highest shift in multiples of the number of blades
+    changes : callable, optional
+        gives `SpeedChanges` for the highest frequency; by default the speed is constant
 
     Returns
     -------
@@ -80,13 +146,18 @@ def disk_loads(f, gains, r, blades, turns, U, sigma, height, multiples=4, n_angl
     cosines = np.cos(np.outer(a, orders)) / n_angles
     c = np.array([coherence(x, distance, U, height) @ cosines for x in fc])  # (f, r, r, order)
     S = np.zeros((len(f), gains.shape[1], gains.shape[1]), complex)
-    for (k, j), n in pairs.items():
-        g = gains[j + 1]
-        if not np.any(g):
-            continue
-        shifted = np.abs(f - k * blades * turns)
-        values = np.einsum("ar,frs,bs->fab", g, c[..., orders.index(abs(n))], g.conj(), optimize=True)
-        S += Interpolated(fc, values)(shifted) * (blades**2 * kaimal(shifted, U, sigma, height))[:, None, None]
+    changes = changes(top) if changes is not None else None
+    for k in range(-multiples, multiples + 1):
+        values = np.zeros((len(fc),) + S.shape[1:], complex)
+        for j in (-1, 0, 1):
+            g = gains[j + 1]
+            values += np.einsum("ar,frs,bs->fab", g, c[..., orders.index(abs(pairs[k, j]))], g.conj(), optimize=True)
+        spectrum = lambda x: Interpolated(fc, values)(x) * (blades**2 * kaimal(np.abs(x), U, sigma, height))[:, None, None]
+        shifted = f - k * blades * turns
+        if k == 0 or changes is None:
+            S += spectrum(shifted)
+        else:
+            S += changes.at(shifted, changes(k * blades, spectrum(changes.f)))
     return S
 
 

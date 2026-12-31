@@ -28,6 +28,9 @@ class Fixed:
         by default those of the turbine, or `response.frequency_grid()`
     n_azimuth, tower_shadow, multiples
         see `aero.RotorModel`; and the number of multiples of the blade passing frequency for turbulence
+    speed_changes : bool
+        the turbulence changes the speed of the rotor, which spreads the loads at multiples of the speed over a range of frequencies: see
+        `wind.SpeedChanges`.  The changes are those with a tower that does not move
     """
 
     supports = ("onshore", "monopile")
@@ -35,7 +38,7 @@ class Fixed:
     copies = 1  # of each load case in the tower model, for other mean loads
 
     def __init__(self, turbine, damping=0.01, slope=4.0, duration=600.0, n_elements=20, frequencies=None, n_azimuth=36, tower_shadow=True, multiples=3,
-                 periodic=True):
+                 periodic=True, speed_changes=True):
         if turbine.support not in self.supports:
             raise ValueError("this analysis is for turbines with the support {}, not {}".format(" or ".join(self.supports), turbine.support))
         if not turbine.cases:
@@ -47,7 +50,7 @@ class Fixed:
                 raise ValueError("currents are not implemented yet: current must be 0")
         self.turbine, self.damping, self.slope, self.duration = turbine, damping, slope, duration
         self.f = np.asarray(turbine.frequencies if frequencies is None and turbine.frequencies is not None else frequency_grid() if frequencies is None else frequencies, float)
-        self.multiples, self.periodic = multiples, periodic
+        self.multiples, self.periodic, self.speed_changes = multiples, periodic, speed_changes
         self.rotor = RotorModel(turbine, n_azimuth, tower_shadow)
         self.operations = [self.rotor.operation(c.wind_speed, c.status) for c in turbine.cases]
         self.hub_loads = [self.rotor.hub_loads(op) for op in self.operations]
@@ -68,16 +71,38 @@ class Fixed:
     def _case(self, q, copy=0):
         op, h = self.operations[q], self.hub_loads[q]
 
-        def spectrum(f):  # does not depend on the tower
-            if q not in self._spectra:
-                self._spectra[q] = self.rotor.wind_spectrum(f, h, self.sigma[q], self.multiples)
-            return self._spectra[q]
-
         turns = op.Omega / 60 * self.turbine.rotor.n_blades * np.arange(1, len(h.harmonics) + 1)
         lines = h.harmonics if self.periodic else np.zeros_like(h.harmonics)
+        if q not in self._spectra:  # they do not depend on the tower
+            self._spectra[q] = self._wind_loads(h, self.sigma[q], lines, turns) if self.sigma[q] > 0 else (None, lines)
+        S, lines = self._spectra[q]
         number = q + copy * len(self.operations)
-        return self._response(number, self.tower, number, lambda w: RotorDynamics(self.turbine, h, self.tower.hub, w), self.f, spectrum if self.sigma[q] > 0 else None,
+        return self._response(number, self.tower, number, lambda w: RotorDynamics(self.turbine, h, self.tower.hub, w), self.f, S,
                         (lines, turns), self.sigma[q], self.damping, self.turbine.cases[q].waves if self.turbine.site.depth else ())
+
+    def _wind_loads(self, h, sigma, lines, turns):
+        """Spectrum of the loads at the hub at the frequencies `f`, and what remains of the periodic loads."""
+        if not (self.speed_changes and h.operation.Omega > 0 and self.turbine.rotor.inertia):
+            return self.rotor.wind_spectrum(self.f, h, sigma, self.multiples), lines
+
+        def speed(f):
+            g = RotorDynamics(self.turbine, h, self.tower.hub, 2 * np.pi * f).speed_load
+            return np.einsum("wi,wij,wj->w", g, self.rotor.wind_spectrum(f, h, sigma, 1), g.conj()).real
+
+        made = []
+
+        def changes(top):
+            made.append(wind.SpeedChanges(speed, top, h.operation.Omega * np.pi / 30))
+            return made[0]
+
+        S = self.rotor.wind_spectrum(self.f, h, sigma, self.multiples, changes)
+        lines = lines.copy()
+        power = 1 if h.operation.full_load else 2  # the mean wind changes with the speed below rated power
+        for k, at in enumerate(turns):
+            rest, density = made[0].line((k + 1) * self.turbine.rotor.n_blades, power)
+            S += 0.5 * made[0].at(self.f - at, density)[:, None, None] * np.outer(lines[k], lines[k].conj())
+            lines[k] *= np.sqrt(rest)
+        return S, lines
 
     def _response(self, q, *arguments):
         return Response(*arguments)

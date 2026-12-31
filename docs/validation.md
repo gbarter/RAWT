@@ -7,22 +7,22 @@ Reference: OpenFAST 5.0.1 with ROSCO, six turbulence seeds of 600 s for each win
 with flexible blades, dynamic inflow and unsteady airfoils. The numbers are in `tests/data/openfast_iea34.json`, and
 `tests/test_response.py` checks RAWT against them.
 
-RAWT divided by OpenFAST, bending moments at the ground:
+RAWT divided by OpenFAST, bending moments at the ground, with the filter of the speed of the reference (first order, 1.68 rad/s):
 
 | Wind (m/s) | Model | Direction | Mean | Std. deviation | Damage equivalent | Largest |
 |---|---|---|---|---|---|---|
-| 8 | rigid | fore-aft | 1.13 | 1.06 | 1.06 | 1.24 |
-| 8 | rigid | side-side | 1.10 | 0.86 | 0.82 | 0.93 |
-| 14 | rigid | fore-aft | 1.02 | 0.97 | 1.03 | 0.99 |
-| 14 | rigid | side-side | 1.02 | 1.08 | 1.10 | 1.11 |
-| 20 | rigid | fore-aft | 1.04 | 0.96 | 0.97 | 0.97 |
-| 20 | rigid | side-side | 0.99 | 0.95 | 0.96 | 1.03 |
-| 8 | full | fore-aft | 1.08 | 1.05 | 1.09 | 1.24 |
-| 8 | full | side-side | 1.15 | 0.93 | 0.90 | 1.00 |
-| 14 | full | fore-aft | 1.06 | 0.88 | 0.94 | 0.96 |
-| 14 | full | side-side | 1.02 | 0.96 | 0.97 | 1.04 |
-| 20 | full | fore-aft | 1.09 | 0.89 | 0.89 | 0.92 |
-| 20 | full | side-side | 0.95 | 0.82 | 0.81 | 0.91 |
+| 8 | rigid | fore-aft | 1.13 | 1.07 | 1.14 | 1.25 |
+| 8 | rigid | side-side | 1.10 | 1.20 | 1.15 | 1.24 |
+| 14 | rigid | fore-aft | 1.02 | 1.00 | 1.06 | 1.00 |
+| 14 | rigid | side-side | 1.02 | 1.16 | 1.19 | 1.17 |
+| 20 | rigid | fore-aft | 1.04 | 0.99 | 0.99 | 0.99 |
+| 20 | rigid | side-side | 0.99 | 1.04 | 1.08 | 1.12 |
+| 8 | full | fore-aft | 1.08 | 1.06 | 1.17 | 1.25 |
+| 8 | full | side-side | 1.15 | 1.29 | 1.27 | 1.33 |
+| 14 | full | fore-aft | 1.06 | 0.92 | 0.96 | 0.98 |
+| 14 | full | side-side | 1.02 | 1.02 | 1.05 | 1.09 |
+| 20 | full | fore-aft | 1.09 | 0.91 | 0.90 | 0.94 |
+| 20 | full | side-side | 0.95 | 0.90 | 0.91 | 0.99 |
 
 The statistical error of the reference is 1 to 3% fore-aft and up to 12% for side-side fatigue at 8 m/s.
 
@@ -35,7 +35,11 @@ What the comparison showed:
   For the assembled turbine the ratio is smaller by the ratio of the frequencies: here the input of 1% is 0.52%. RAWT takes the ratio of the assembled
   turbine. With 1% in RAWT the side-side standard deviation came out 6 to 27% too small.
 - **Lateral and vertical turbulence** hardly matter: without them, OpenFAST's side-side results changed by less than the statistical error.
-- **Close to rated wind speed** a linear model overestimates the largest loads (24% at 8 m/s), because the real thrust stops growing at rated power. The mean is
+- **Changes of the rotor's speed matter for side-side loads.** At 8 m/s the speed varies by 13%, so that the blade passing frequency (0.45 Hz) often meets the tower mode (0.41 Hz). With constant
+  speed RAWT was 13% too low for the side-side standard deviation and 17% for fatigue at 8 m/s (rigid model). `wind.SpeedChanges` spreads the loads at multiples of the speed over the frequencies; the spread agrees
+  with that computed from the speed signals of OpenFAST, except that these are not normally distributed: at 8 m/s the most frequent speeds are lower than the mean. RAWT is now on the high side for
+  side-side loads against the rigid model, by 4 to 20%, and against the full model by 29% at 8 m/s, but 10% on the low side at 20 m/s. That is worse than before at 14 m/s (1.19 instead of 1.11 for fatigue). `speed_changes=False` switches this off.
+- **Close to rated wind speed** a linear model overestimates the largest loads (25% at 8 m/s), because the real thrust stops growing at rated power. The mean is
   too large for the same reason.
 - **Flexible blades** increase the accelerations at the top of the tower by 25 to 30% at 14 and 20 m/s, which RAWT does not reproduce yet.
 
@@ -46,36 +50,36 @@ waves with the wind: Hs 1.3 m / Tp 7.5 s at 8 m/s, 2.3 / 8.1 at 14 m/s, 3.6 / 9.
 without wind; *rigid* and *full* are as above. The pile is clamped at the sea floor, so the soil springs are not part of this comparison. The numbers are in
 `tests/data/openfast_iea15_monopile.json`, and `tests/test_monopile.py` checks RAWT against them.
 
-RAWT divided by OpenFAST, bending moments, with the damping described below:
+RAWT divided by OpenFAST, bending moments, with the damping described below and the filter of the speed of the reference (second order, 1.0 rad/s):
 
 | Wind (m/s) | Model | Place | Direction | Mean | Std. deviation | Damage equivalent | Largest |
 |---|---|---|---|---|---|---|---|
 | 0 | waves | sea floor | fore-aft | 1.00 | 0.97 | 0.96 | 0.97 |
 | 0 | waves | tower foot | fore-aft | 1.00 | 0.91 | 0.93 | 1.05 |
-| 8 | rigid | sea floor | fore-aft | 1.00 | 0.84 | 0.97 | 0.97 |
-| 8 | rigid | sea floor | side-side | 1.05 | 0.77 | 0.70 | 0.84 |
-| 8 | rigid | tower foot | fore-aft | 1.01 | 0.84 | 0.95 | 0.98 |
-| 8 | rigid | tower foot | side-side | 1.04 | 0.81 | 0.83 | 0.93 |
-| 14 | rigid | sea floor | fore-aft | 1.04 | 0.91 | 0.89 | 0.95 |
-| 14 | rigid | sea floor | side-side | 1.02 | 0.99 | 1.00 | 1.04 |
-| 14 | rigid | tower foot | fore-aft | 1.04 | 0.89 | 0.87 | 0.94 |
-| 14 | rigid | tower foot | side-side | 1.01 | 0.93 | 0.98 | 1.04 |
-| 20 | rigid | sea floor | fore-aft | 1.06 | 0.93 | 0.90 | 0.95 |
-| 20 | rigid | sea floor | side-side | 1.00 | 0.95 | 0.94 | 0.99 |
-| 20 | rigid | tower foot | fore-aft | 1.06 | 0.89 | 0.92 | 0.90 |
-| 20 | rigid | tower foot | side-side | 1.00 | 0.92 | 0.94 | 0.98 |
-| 8 | full | sea floor | fore-aft | 0.98 | 0.78 | 0.89 | 0.94 |
-| 8 | full | sea floor | side-side | 1.15 | 0.89 | 0.74 | 0.90 |
-| 8 | full | tower foot | fore-aft | 0.98 | 0.77 | 0.86 | 0.94 |
-| 8 | full | tower foot | side-side | 1.12 | 0.99 | 1.00 | 1.04 |
-| 14 | full | sea floor | fore-aft | 1.04 | 0.88 | 0.87 | 0.95 |
-| 14 | full | sea floor | side-side | 1.05 | 0.91 | 0.88 | 1.01 |
-| 14 | full | tower foot | fore-aft | 1.05 | 0.85 | 0.81 | 0.94 |
-| 14 | full | tower foot | side-side | 1.04 | 0.89 | 0.92 | 1.01 |
-| 20 | full | sea floor | fore-aft | 1.07 | 0.90 | 0.89 | 0.92 |
-| 20 | full | sea floor | side-side | 0.97 | 0.87 | 0.84 | 0.91 |
-| 20 | full | tower foot | fore-aft | 1.09 | 0.85 | 0.87 | 0.86 |
-| 20 | full | tower foot | side-side | 0.97 | 0.85 | 0.88 | 0.91 |
+| 8 | rigid | sea floor | fore-aft | 1.00 | 0.85 | 1.00 | 0.98 |
+| 8 | rigid | sea floor | side-side | 1.05 | 0.87 | 0.81 | 0.91 |
+| 8 | rigid | tower foot | fore-aft | 1.01 | 0.85 | 0.99 | 0.99 |
+| 8 | rigid | tower foot | side-side | 1.04 | 0.90 | 0.96 | 0.98 |
+| 14 | rigid | sea floor | fore-aft | 1.04 | 0.97 | 0.94 | 0.97 |
+| 14 | rigid | sea floor | side-side | 1.02 | 1.01 | 1.03 | 1.06 |
+| 14 | rigid | tower foot | fore-aft | 1.04 | 0.98 | 0.97 | 0.98 |
+| 14 | rigid | tower foot | side-side | 1.01 | 0.95 | 1.00 | 1.05 |
+| 20 | rigid | sea floor | fore-aft | 1.06 | 0.97 | 0.92 | 0.97 |
+| 20 | rigid | sea floor | side-side | 1.00 | 0.96 | 0.95 | 1.00 |
+| 20 | rigid | tower foot | fore-aft | 1.06 | 0.96 | 0.96 | 0.93 |
+| 20 | rigid | tower foot | side-side | 1.00 | 0.93 | 0.95 | 0.98 |
+| 8 | full | sea floor | fore-aft | 0.98 | 0.78 | 0.92 | 0.94 |
+| 8 | full | sea floor | side-side | 1.15 | 1.00 | 0.86 | 0.97 |
+| 8 | full | tower foot | fore-aft | 0.98 | 0.78 | 0.89 | 0.95 |
+| 8 | full | tower foot | side-side | 1.12 | 1.10 | 1.16 | 1.11 |
+| 14 | full | sea floor | fore-aft | 1.04 | 0.94 | 0.92 | 0.97 |
+| 14 | full | sea floor | side-side | 1.05 | 0.93 | 0.90 | 1.02 |
+| 14 | full | tower foot | fore-aft | 1.05 | 0.94 | 0.90 | 0.97 |
+| 14 | full | tower foot | side-side | 1.04 | 0.91 | 0.94 | 1.02 |
+| 20 | full | sea floor | fore-aft | 1.07 | 0.94 | 0.91 | 0.94 |
+| 20 | full | sea floor | side-side | 0.97 | 0.88 | 0.85 | 0.92 |
+| 20 | full | tower foot | fore-aft | 1.09 | 0.91 | 0.92 | 0.89 |
+| 20 | full | tower foot | side-side | 0.97 | 0.86 | 0.89 | 0.92 |
 
 The statistical error of the reference is 1 to 8%.
 
@@ -87,13 +91,12 @@ What the comparison showed:
   `damping=[(0.3, 0.0078), (0.6, 0.038)]`. Which damping a real structure has at these frequencies is another question, and the result depends on it.
 - **Second modes.** They are at 0.79 and 0.88 Hz in RAWT and 0.89 and 0.97 Hz in OpenFAST, because ElastoDyn has only two assumed shapes for the tower in each direction.
   RAWT gives 0.90 and 0.98 Hz when it is restricted to the same shapes.
-- **Open: side-side at 8 m/s is too low**, by 23% for the standard deviation and 30% for fatigue at the sea floor (rigid model). The difference is in the first mode. In a free
-  decay in steady wind the damping is 1.15% in OpenFAST and 1.5% in RAWT. About half of that difference is the filter of the measured speed
-  in ROSCO (second order, 1.0 rad/s), which RAWT does not have for the torque; the remaining damping does not explain the whole deficit.
-- **Fore-aft at 8 m/s:** the standard deviation is 16% (rigid) to 22% (full) too low, but fatigue only 3 to 14%, which
+- **Side-side at 8 m/s** was 23% too low for the standard deviation and 30% for fatigue at the sea floor (rigid model). With constant speed the loads at the hub agree with OpenFAST, so the reason is that
+  the speed changes: see above. With this, and with the filter of the measured speed in ROSCO, 13% and 19% remain at the sea floor, and 10% and 4% at the foot of the tower. ROSCO does not let the
+  rotor turn slower than 5 rpm, which a linear model does not know.
+- **Fore-aft at 8 m/s:** the standard deviation is 15% (rigid) to 22% (full) too low, but fatigue only 0 to 11%, which
   points to the slow changes of the wind.
-- **RAWT is on the low side fore-aft:** the standard deviation and fatigue are 7 to 19% too low at 14 and 20 m/s, more so at the foot of the tower and
-  for the full model. A design needs a margin for this.
+- **The filter of the measured speed matters fore-aft.** With it the standard deviation and fatigue at 14 and 20 m/s are 2 to 8% too low for the rigid model, instead of 7 to 13%, and 6 to 10% for the full one.
 - **Flexible blades** increase the side-side accelerations at the top of the tower by 35 to 53%, which RAWT does not reproduce.
 
 ## Floating platforms: OC3 spar and VolturnUS-S
@@ -142,9 +145,9 @@ Ratios of RAWT to OpenFAST, strips / panels:
 | Wind (m/s) | surge, std. | heave, std. | pitch, std. | fore-aft moment, std. | fore-aft fatigue | fore-aft, largest | side-side, std. | side-side fatigue |
 |---|---|---|---|---|---|---|---|---|
 | waves only | 0.99 / 1.01 | 0.87 / 1.06 | 0.57 / 1.03 | 0.74 / 1.04 | 0.84 / 1.04 | 0.89 / 1.05 | | |
-| 8 | 0.97 / 0.96 | 0.84 / 0.95 | 1.02 / 1.02 | 1.05 / 1.04 | 1.14 / 1.10 | 1.18 / 1.16 | 1.27 / 1.15 | 1.44 / 1.11 |
-| 14 | 1.18 / 1.18 | 0.88 / 1.05 | 1.03 / 1.05 | 1.04 / 1.09 | 1.08 / 1.16 | 1.07 / 1.09 | 1.09 / 1.11 | 1.04 / 1.07 |
-| 20 | 1.05 / 1.07 | 0.81 / 1.00 | 0.94 / 0.97 | 0.94 / 1.08 | 0.95 / 1.10 | 0.91 / 0.99 | 1.00 / 1.03 | 0.96 / 0.99 |
+| 8 | 0.97 / 0.96 | 0.84 / 0.95 | 1.02 / 1.02 | 1.04 / 1.04 | 1.11 / 1.11 | 1.16 / 1.16 | 1.15 / 1.16 | 1.15 / 1.13 |
+| 14 | 1.18 / 1.18 | 0.88 / 1.05 | 1.03 / 1.05 | 1.04 / 1.09 | 1.09 / 1.16 | 1.07 / 1.09 | 1.09 / 1.11 | 1.04 / 1.07 |
+| 20 | 1.05 / 1.07 | 0.81 / 1.00 | 0.94 / 0.97 | 0.95 / 1.10 | 0.97 / 1.13 | 0.91 / 1.00 | 1.01 / 1.03 | 0.97 / 1.01 |
 
 The moments are those at the foot of the tower. The statistical error of the reference is 4 to 9% for surge and pitch, 1 to 7% fore-aft, and 6 to 14% side-side.
 The mean surge agrees within 1.1 m, the mean pitch within 0.22 degrees, and the mean heave within 0.05 m.
@@ -164,9 +167,10 @@ What the comparison showed:
   not on the safe side for this load. The yaw moment itself agrees within about 10% with OpenFAST for the turbine on land at 14 and 20 m/s. For the monopile,
   where the pile of SubDyn does twist in OpenFAST, RAWT agrees in all bands of frequency at 14 and 20 m/s only with twist.
 - **Damping and frequency of the side-side mode** agree without twist: 0.52 Hz and 1.1 to 1.3% in RAWT, 0.52 Hz and 1.2 to 1.3% in a free decay in OpenFAST with rigid blades.
-- **Rigid blades.** Against OpenFAST with rigid blades, without dynamic inflow and unsteady airfoils, the ratios of the side-side fatigue are 0.74, 1.07 and 1.00, and those fore-aft 1.07, 1.06 and 1.04.
-- **Open: side-side at 8 m/s.** Against rigid blades RAWT is 26% too low, as for the turbines on land and on the monopile. The torque of the generator and the damping agree, so the
-  force of the wind to the side is too small below rated power. With flexible blades OpenFAST's loads are 31% smaller, which hides this difference.
+- **Rigid blades.** Against OpenFAST with rigid blades, without dynamic inflow and unsteady airfoils, the ratios of the side-side fatigue are 0.76, 1.03 and 1.01, and those fore-aft 1.09, 1.05 and 1.03.
+- **Side-side at 8 m/s.** Against rigid blades RAWT's fatigue is 24% too low. Nearly all of this is in the roll of the platform (0.035 Hz): with the roll of OpenFAST it would be 3%. That roll differs much
+  between the four seeds, with moments of 14.8, 9.3, 14.5 and 9.0 MNm against 9.1 in RAWT, so more seeds are needed to tell whether there is a real difference. With a rigid, fixed tower and constant speed, all six loads
+  at the top of the tower agree in the frequencies of the tower mode within 10% or less in most bands; the slow changes of thrust (below 0.045 Hz) are 20 to 30% larger in RAWT, for a reason not known yet.
 - **The controller decides the speed of the rotor.** The pitch gains of the example file (from RAFT) are about 20% (proportional) and 40% (integral) lower than those of the OpenFAST model, and the file has no
   filters. With them the speed varied 1.5 times as much as in OpenFAST with rigid blades at 14 and 20 m/s. The gains alone do not help: ROSCO also filters the motion of the nacelle (low-pass at 0.213 rad/s, high-pass at 0.0104 rad/s), and
   without that filter the feedback excites the pitch mode of the platform, in OpenFAST too. With the gains and the filters the bands of frequency agree, also in the pitch of the blades and in the
