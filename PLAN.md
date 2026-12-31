@@ -247,7 +247,8 @@ Strip theory stays the default: it needs no further package, takes a fraction of
 closely spaced columns, and any optimization of the shape of the hull, should use the panel method.
 Stage 5 has begun. Slow second-order wave forces are written: from a table of WAMIT, or computed by `rawt.slender` from slender-body theory with the added mass of the panel method and the drift
 of the waves far away, with derivatives. Both agree with OpenFAST (`docs/validation.md`). Blade modes, and the fatigue of blades, shaft, bedplate, bearings and gearbox, are written, with derivatives with respect to the blades (`rawt.blades`, `rawt.fatigue`, `rawt.wisdem`).
-Open there: skewed wake, torsion of the blades, dynamic inflow, and derivatives of blade loads with respect to the tower. Left out of the wave forces: pairs of waves from different directions, the long tail of the distribution of slow drift, and
+The loads of the rotor are averages over the distribution of the wind, with a correction for the skewed wake.
+Open there: loads limited by stall and rated power, torsion of the blades, dynamic inflow, and derivatives of blade loads with respect to the tower. Left out of the wave forces: pairs of waves from different directions, the long tail of the distribution of slow drift, and
 forces at the sum of frequencies.
 
 | Stage | Content | Result |

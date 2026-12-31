@@ -1,6 +1,7 @@
 """Statistics, wind, rotor loads and the response of a turbine on land."""
 import json
 import os
+from dataclasses import replace
 
 import numpy as np
 import openmdao.api as om
@@ -202,6 +203,34 @@ def test_components():
     for o in of:
         fd = (values[1][o] - values[0][o]) / 2e-4
         np.testing.assert_allclose(J[o, "thickness"] @ d, fd, rtol=1e-3, atol=1e-3 * np.abs(fd).max())
+
+
+def test_average_over_the_wind():
+    """The average slope of the loads is that of the best straight line: the covariance of load and wind over the variance of the wind."""
+    t, sigma, azimuth = turbine(), 1.9, np.arange(0.0, 360.0, 30.0)
+    t.rotor.tilt = t.site.shear = 0.0  # so that the wind changes only the velocity normal to the blade
+    m = RotorModel(t, tower_shadow=False)
+    y = np.linspace(-4, 4, 401)
+    g = np.exp(-(y**2) / 2)
+    g /= g.sum()
+    op = m.operation(14.0)
+    each = np.array([m._average(replace(op, U=op.U + sigma * v), azimuth)["Np"] for v in y])
+    line = np.tensordot(g * y, each, 1) / sigma / np.cos(m.cone)
+    outer = m.Z > 25.0  # further inside, loads jump where a section stalls
+    average = m._average(m.with_gusts(op, sigma, 0.0, n=25), azimuth)
+    np.testing.assert_allclose(average["dNp_dVx"][:, outer], line[:, outer], rtol=0.01)
+    np.testing.assert_allclose(average["Np"][:, outer], np.tensordot(g, each, 1)[:, outer], rtol=0.002)
+    # near stall, with the jumps
+    op = m.operation(8.0)
+    each = np.array([m.hub_loads(replace(op, U=op.U + sigma * v)).mean[0] for v in y[50:-50:3]])
+    line = np.sum(g[50:-50:3] * y[50:-50:3] * each) / np.sum(g[50:-50:3] * y[50:-50:3] ** 2) / sigma
+    found = m.hub_loads(m.with_gusts(op, sigma, 0.0)).wind[0, 0]
+    assert line < found < 1.1 * line and m.hub_loads(op).wind[0, 0] > 1.3 * line
+    # speed and pitch that follow the wind are those of steady operation
+    for _, U, Omega, pitch in m.with_gusts(op, sigma, 1.0).points[2:]:
+        z = m.operation(U)
+        np.testing.assert_allclose((Omega, pitch), (z.Omega, z.pitch), rtol=1e-9)
+    assert m.with_gusts(op, 0.0, 1.0) is op
 
 
 @pytest.mark.parametrize("model, std, damage", [("rigid", 0.15, 0.17), ("full", 0.24, 0.21)])

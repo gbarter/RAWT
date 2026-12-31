@@ -98,7 +98,8 @@ A `Detail` is a stress, or a load, as a sum of loads at the hub (bedplate), in t
 and the bedplate, and `shaft_factors` for a shaft. Included: weight of the blades, wind shear and tower shadow, which repeat with each revolution, together with turbulence and the motion of tower and controller; mean stress of laminates; life of
 bearings (ISO 281) and an equivalent torque for gears (ISO 6336). `rawt.omdao.RotorFatigue` is the OpenMDAO component, and `examples/rotor_fatigue.py` an example, which takes about a minute.
 Strengths and S-N curves are inputs that RAWT cannot check.
-Not included: torsion of the blades, skewed wake, dynamic inflow, starts, stops, faults and yaw error. It needs three blades. The derivatives with respect to the blades keep the tower, and the mean thrust on it, constant.
+Not included: torsion of the blades, dynamic inflow, starts, stops, faults and yaw error. It needs three blades. The derivatives with respect to the blades keep the tower, and the mean thrust on it, constant.
+Loads of the rotor are averages over the distribution of the wind at the blades (`average_wind=False`: at the mean wind only), with a correction for the skewed wake of a tilted rotor (`skewed_wake=False` leaves it out).
 Mass and stiffness of the blades come from the windIO file, or from the option `blade`; see `docs/validation.md` for comparisons with OpenFAST.
 
 ## Input

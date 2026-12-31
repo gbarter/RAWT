@@ -7,7 +7,7 @@ import numpy as np
 from . import statistics, wind
 from .aero import RotorModel
 from .blades import Bending, BladeModel
-from .response import Response, RotorDynamics, frequency_grid
+from .response import Response, RotorDynamics, frequency_grid, trapezoid
 from .tape import Var
 from .tower import TowerModel
 
@@ -30,12 +30,14 @@ class Fixed:
         of the tower, see `tower.TowerModel`
     frequencies : array_like (Hz), optional
         by default those of the turbine, or `response.frequency_grid()`
-    n_azimuth, tower_shadow, multiples
+    n_azimuth, tower_shadow, skewed_wake, multiples
         see `aero.RotorModel`; and the number of multiples of the blade passing frequency for turbulence.
         Three are enough for towers.  Loads of the drivetrain and accelerations of the nacelle need about 8, with flexible blades
     speed_changes : bool
         the turbulence changes the speed of the rotor, which spreads the loads at multiples of the speed over a range of frequencies: see
         `wind.SpeedChanges`.  The changes are those with a tower that does not move
+    average_wind : bool
+        loads of the rotor and their changes are averages over the distribution of the wind, see `aero.RotorModel.with_gusts`, not those at the mean wind
     blade_shapes : int
         number of shapes in which each blade can bend, see `blades.BladeModel`.  0: the blades are rigid
     """
@@ -45,7 +47,7 @@ class Fixed:
     copies = 1  # of each load case in the tower model, for other mean loads
 
     def __init__(self, turbine, damping=0.01, slope=4.0, duration=600.0, n_elements=20, frequencies=None, n_azimuth=36, tower_shadow=True, multiples=3,
-                 periodic=True, speed_changes=True, blade_shapes=0):
+                 periodic=True, speed_changes=True, blade_shapes=0, average_wind=True, skewed_wake=True):
         if turbine.support not in self.supports:
             raise ValueError("this analysis is for turbines with the support {}, not {}".format(" or ".join(self.supports), turbine.support))
         if not turbine.cases:
@@ -58,10 +60,15 @@ class Fixed:
         self.turbine, self.damping, self.slope, self.duration = turbine, damping, slope, duration
         self.f = np.asarray(turbine.frequencies if frequencies is None and turbine.frequencies is not None else frequency_grid() if frequencies is None else frequencies, float)
         self.multiples, self.periodic, self.speed_changes = multiples, periodic, speed_changes
-        self.rotor = RotorModel(turbine, n_azimuth, tower_shadow)
+        self.rotor = RotorModel(turbine, n_azimuth, tower_shadow, skewed_wake)
         self.operations = [self.rotor.operation(c.wind_speed, c.status) for c in turbine.cases]
-        self.hub_loads = [self.rotor.hub_loads(op) for op in self.operations]
         self.sigma = [wind.deviation(c.wind_speed, c.turbulence) for c in turbine.cases]
+        self.hub_loads = [self.rotor.hub_loads(op) for op in self.operations]
+        if average_wind:
+            for q, (op, s) in enumerate(zip(self.operations, self.sigma)):
+                if op.Omega > 0 and s > 0:
+                    self.operations[q] = op = self.rotor.with_gusts(op, s, self._follow(self.hub_loads[q], s))
+                    self.hub_loads[q] = self.rotor.hub_loads(op)
         self.blades, self._bending = None, [None] * len(self.operations)
         if blade_shapes:
             self.blades = BladeModel(self.rotor, n_shapes=blade_shapes)
@@ -75,6 +82,19 @@ class Fixed:
         self._spectra = {}
         self._result = None
         self._attach()
+
+    def _follow(self, h, sigma):
+        """How far speed and pitch follow the wind at the blades, between 0 and 1: their covariance with it, over that in steady operation."""
+        op = h.operation
+        if not self.turbine.rotor.inertia:
+            return 0.0
+        d, weight = RotorDynamics(self.turbine, h, np.eye(6), 2 * np.pi * self.f), trapezoid(self.f)
+        by_wind = d.speed_load @ h.wind[:, 0]  # rad/s per m/s everywhere at the rotor
+        S = np.einsum("wi,wij,wj->w", d.speed_load, self.rotor.wind_spectrum(self.f, h, sigma, 1), d.speed_load.conj()).real / np.abs(by_wind) ** 2  # of that wind
+        near = [self.rotor.operation(op.U + e) for e in (-0.05, 0.05)]
+        change = np.radians(near[1].pitch - near[0].pitch) if op.full_load else (near[1].Omega - near[0].Omega) * np.pi / 30
+        follow = by_wind * d.pitch if op.full_load else by_wind
+        return float(np.clip(weight @ (S * follow.real) / sigma**2 / (change / 0.1), 0, 1)) if change > 0 else 0.0
 
     def _attach(self):
         """For what comes on top of tower and pile in classes that build on this one."""

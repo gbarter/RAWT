@@ -93,7 +93,7 @@ The strain factors equal those of WISDEM. The bedplate stress agrees with WISDEM
 ### Limits
 
 - No starts, stops, emergency stops, faults or yaw error, which matter for drivetrains and partly for blades.
-- Below rated wind speed a tilted rotor can have flapwise loads that are too high, by 50% in the worst case (3.4 MW turbine at 8 m/s), since CCBlade has no skewed wake. With an exponent of 10 the damage at that speed is then far too high.
+- Where gusts reach stall or rated power, flapwise fatigue loads can be too high, by 43% in the worst case (3.4 MW turbine at 8 m/s), since RAWT assumes a normal distribution. With an exponent of 10 the damage at that speed is then far too high.
 - An error of 10% in the load is an error of 2.6 times in the damage with an exponent of 10, and 1.5 times with 4. Relative changes between designs are more reliable than the damage itself.
 - Torsion, flutter, buckling and adhesive joints are not covered. Three blades only.
 - Derivatives cover blade shape, mass, stiffness, pitch and the stress factors, with the tower and the mean loads on it constant. There are none of blade loads with respect to the tower.
@@ -103,4 +103,4 @@ The strain factors equal those of WISDEM. The bedplate stress agrees with WISDEM
 ### Open questions for the integration
 
 1. Where do load ratings of bearings and strengths with safety factors come from?
-2. Is the skewed wake added to CCBlade first? It would also change RotorSE.
+2. CCBlade now has a correction for the skewed wake (`skewed_wake`, off by default). Should RotorSE use it too? It would change its results.

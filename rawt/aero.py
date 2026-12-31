@@ -4,7 +4,7 @@ The rotor is rigid, and the momentum equations are in balance at every moment (n
 z up.  Loads and motions refer to the center of the hub.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from scipy.optimize import brentq
@@ -23,6 +23,11 @@ class Operation:
     pitch: float  # deg
     full_load: bool  # above rated power
     power: float = 0.0  # of the rotor (W)
+    points: tuple = ()  # (weight, U, Omega, pitch) of the points of the wind's distribution for averages, see `RotorModel.with_gusts`
+
+    @property
+    def states(self):
+        return self.points or ((1.0, self.U, self.Omega, self.pitch),)
 
 
 @dataclass
@@ -60,9 +65,11 @@ class RotorModel:
         blade positions for the average over one revolution
     tower_shadow : bool
         slower wind in front of the tower (potential flow)
+    skewed_wake : bool
+        more induced velocity where the wake of a tilted rotor leans to, see `ccblade.Rotor`
     """
 
-    def __init__(self, turbine, n_azimuth=36, tower_shadow=True):
+    def __init__(self, turbine, n_azimuth=36, tower_shadow=True, skewed_wake=True):
         import ccblade
 
         r, b, s = turbine.rotor, turbine.rotor.blade, turbine.site
@@ -71,7 +78,7 @@ class RotorModel:
         self.model = ccblade.Rotor(
             b.r, b.chord, b.twist, airfoils, b.Rhub, b.Rtip, r.n_blades, precurve=b.precurve, precurve_tip=b.precurve_tip, presweep=b.presweep,
             presweep_tip=b.presweep_tip, precone=r.precone, tilt=r.tilt, hub_height=r.hub_height, shear=s.shear, rho=s.rho_air, mu=s.mu_air,
-            sound=s.sound, n_sector=max(4, 2 * r.n_blades))
+            sound=s.sound, n_sector=max(4, 2 * r.n_blades), skewed_wake=skewed_wake)
         self._geometry()
         self._best = None
 
@@ -142,6 +149,38 @@ class RotorModel:
         return Operation(U, float(Omega), float(pitch), bool(full), power)
 
     # ---- linearization ----
+    def with_gusts(self, op, sigma, follow, n=7):
+        """The operating point with `points`, so that loads and their changes are averages over the distribution of the wind at the blades.
+
+        Loads do not follow the wind linearly: blades stall in gusts, and pitch above rated power.  For a normally distributed wind, the linear
+        model with the smallest mean square error has the average of the slope, not the slope at the mean wind (statistical linearization, as for the drag of
+        water).  Speed and pitch at a point are those of steady operation at the wind U + follow (V - U), where V is the wind at the point.
+        Where a section passes into stall, its load can jump from one solution of the momentum balance to another.  The average slope leaves these jumps out,
+        which makes the change of the thrust up to 8% larger near stall: in time, dynamic stall smooths them.
+
+        sigma : standard deviation of the wind (m/s)
+        follow : 0: speed and pitch do not change with the wind, 1: they are always those of steady operation
+        """
+        if not (op.Omega > 0 and sigma > 0):
+            return op
+        x, g = np.polynomial.hermite_e.hermegauss(n)
+        points = []
+        for y, p in zip(x, g / g.sum()):
+            V = max(op.U + sigma * y, 0.2 * op.U)
+            state = self.operation(op.U + follow * (V - op.U))
+            points.append((float(p), float(V), state.Omega, state.pitch))
+        return replace(op, points=tuple(points))
+
+    def _average(self, op, azimuth):
+        """Loads of the sections and their changes, (azimuth, station), as averages over the states of the operating point."""
+        total = {}
+        for g, U, Omega, pitch in op.states:
+            s = self.model.sensitivities(np.full(len(azimuth), U), Omega, pitch, azimuth)
+            for k in s:
+                if k[0] == "d" or k in ("Np", "Tp"):
+                    total[k] = total.get(k, 0.0) + g * s[k]
+        return total
+
     def _shadow(self, p, U):
         """Change of the wind (m/s) in x at points p from the hub, in front of the tower."""
         tower, a = self.turbine.tower, self.rotor
@@ -158,7 +197,7 @@ class RotorModel:
         """`HubLoads` at an operating point."""
         B, n = self.rotor.n_blades, self.n_azimuth
         az = 2 * np.pi * np.arange(n) / n
-        s = self.model.sensitivities(np.full(n, op.U), op.Omega, op.pitch, az / DEG)
+        s = self._average(op, az / DEG)
         p, normal, tangent = self._vectors(az)
         W = self.weights[:, None]
         load = lambda N, T: np.concatenate((F := W * (N[..., None] * normal + T[..., None] * tangent), np.cross(p, F)), axis=-1)

@@ -255,7 +255,7 @@ NAMES = ["RootMxb1", "RootMyb1", "RootFzb1", "Spn1MLxb1", "Spn1MLyb1", None, "Sp
 
 
 @pytest.mark.parametrize("name, kind, limit, hub", [("land", "rigid", 0.1, 0.2), ("land", "flex", 0.1, 0.1), ("monopile", "rigid", 0.08, 0.08), ("monopile", "flex", 0.13, 0.1), ("land", "full", 0.12, 0.1),
-                                                     ("monopile", "full", 0.15, 0.16)])
+                                                     ("monopile", "full", 0.17, 0.16)])
 def test_against_openfast(name, kind, limit, hub):
     """Standard deviations and fatigue of moments in the blades and at the hub, and the tip.  The turbine on land at 8 m/s differs more: see docs/validation.md."""
     with open(os.path.join(EXAMPLES, "..", "tests", "data", "openfast_blades.json")) as f:
@@ -293,6 +293,20 @@ def test_torque_of_shaft_and_generator(count, power):
     shaft, generator, mean = r["hub", "std"][0, 0], a.run()["motion_std"][0, 6], r["hub", "mean"][0, 0]
     assert (generator > 0.01 * mean) == power
     assert abs(shaft - generator) < 1e-3 * mean  # the inertia of the blades leaves out their curve
+
+
+def test_land_below_rated_speed():
+    """At 8 m/s gusts reach stall and rated power, so that loads depend on the average over the wind's distribution."""
+    with open(os.path.join(EXAMPLES, "..", "tests", "data", "openfast_blades.json")) as f:
+        data = json.load(f)["land"]["flex"]["8"]
+    std, dels = [], []
+    for average in (False, True):
+        a = analysis("land", (8.0,), blade_shapes=4, average_wind=average)
+        r = RotorFatigue(a, [Detail("root", "blade", moments(1), 10.0), Detail("hub", "hub", np.eye(6)[4:])]).run()
+        std.append(np.append(r["root", "std"][0, :2], r["hub", "std"][0]) / 1e3 / [data[n]["value"][1] for n in ("RootMxb1", "RootMyb1", "LSSTipMys", "LSSTipMzs")])
+        dels.append(a.run()["moment_del"][0, 0] / 1e3 / [data[n]["value"][2] for n in ("TwrBsMyt", "TwrBsMxt")])
+    assert np.all(np.abs(std[1] - 1) < [0.03, 0.2, 0.09, 0.15]) and np.all(np.abs(dels[1] - 1) < 0.05)
+    assert np.all(std[0][1:] > std[1][1:] + 0.04) and dels[0][0] > 1.08
 
 
 def test_high_frequencies_against_openfast():

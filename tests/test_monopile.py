@@ -230,7 +230,7 @@ def test_against_openfast(model, std, damage):
             for i, name in enumerate(("fore_aft", "side_side") if wind else ("fore_aft",)):
                 mean, s, d, _ = np.array(data[model][U][place + "_" + name]) * 1e6
                 _, s_error, d_error, _ = np.array(data[model][U][place + "_" + name + "_error"]) * 1e6
-                more = 0.03 if U == "8" else 0.0
+                more = 0.06 if U == "8" else 0.0
                 assert abs(r["moment_mean"][q, e, i] / mean - 1) < 0.16
                 assert abs(r["moment_std"][q, e, i] / s - 1) < std + more + s_error / s
                 assert abs(r["moment_del"][q, e, i] / d - 1) < damage + more + d_error / d

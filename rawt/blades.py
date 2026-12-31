@@ -363,14 +363,20 @@ class BladeModel:
         names = ("Np", "Tp", "dNp_dVx", "dNp_dVy", "dTp_dVx", "dTp_dVy", "dNp_dpitch", "dTp_dpitch")
         unit = np.array([1.0] * 6 + [1 / DEG] * 2)
         R.model.chord, R.model.theta = x["chord"].value, x["twist"].value
-        s = R.model.sensitivities(np.full(n, op.U), op.Omega, float(pitch.value) / DEG, az / DEG, derivatives=derivatives)
-        back = []
+        back, values = [], 0.0
+        jacobians = [0.0, 0.0, 0.0]
+        for g, U, Omega, angle in op.states:
+            s = R.model.sensitivities(np.full(n, U), Omega, float(pitch.value) / DEG + angle - op.pitch, az / DEG, derivatives=derivatives)
+            values = values + g * np.stack([s[k] for k in names], axis=2)
+            if derivatives:
+                for i, wrt in enumerate(("chord", "theta", "pitch")):
+                    jacobians[i] = jacobians[i] + g * np.stack([s.d[k, wrt] for k in names], axis=2)
         if derivatives:
-            for var, wrt, factor in ((x["chord"], "chord", 1.0), (x["twist"], "theta", 1.0), (pitch, "pitch", 1 / DEG)):
-                D = np.stack([s.d[k, wrt] for k in names], axis=2) * factor
+            for var, D, factor in zip((x["chord"], x["twist"], pitch), jacobians, (1.0, 1.0, 1 / DEG)):
+                D = D * factor
                 D = D * unit.reshape((1, 1, 8) + (1,) * (D.ndim - 3))
                 back.append((var, lambda g, D=D: np.tensordot(g, D, axes=([1, 2, 3], [0, 1, 2]))))
-        y = Var(np.stack([s[k] for k in names], axis=2) * unit, back)
+        y = Var(values * unit, back)
         F, J = y[:, :, :2], tape.reshape(y[:, :, 2:6], y.shape[:2] + (2, 2))
         p, normal, tangent = R._vectors(az)
         shadow = R._shadow(p, op.U)[..., None] * np.stack((normal[..., 0], -tangent[..., 0]), axis=2)
