@@ -27,6 +27,19 @@ Not included: dynamic inflow, wind from the side, lateral and vertical turbulenc
 `rawt.omdao` has OpenMDAO components, and `examples/optimize_tower.py` uses them to find the lightest tower with limits on fatigue, stress and
 frequency, in under a minute.
 
+### Fatigue of welds
+
+`rawt.welds` has the S-N curves of DNVGL-RP-C203 with two slopes, for a random stress with the distribution of ranges by Dirlik, and stress concentrations at steps of the
+wall and kinks of the surface:
+
+```python
+from rawt.welds import Curve
+
+curve = Curve.dnv("D", "air")                                     # butt weld around a tube; or "seawater" with cathodic protection, or "corrosion"
+stress = r["moment_spectral"][:, 0, 0].T / modulus**2             # moments of the spectrum of the stress at the ground, for each load case
+curve.utilization(stress * curve.size_factor(wall)**2, seconds)   # stress over that for failure, with the seconds of each load case in the lifetime
+```
+
 ## Turbines on monopiles
 
 ```python

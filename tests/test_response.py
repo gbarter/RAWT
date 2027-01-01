@@ -14,7 +14,7 @@ from rawt.omdao import TurbineResponse, TubeMass, TowerStress
 from rawt.fixed import Onshore
 
 EXAMPLES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "examples")
-OUTPUTS = ("moment_mean", "moment_std", "moment_del", "moment_max", "motion_std", "acceleration_max", "frequency", "axial_mean", "speed_max")
+OUTPUTS = ("moment_mean", "moment_std", "moment_del", "moment_max", "moment_spectral", "motion_std", "acceleration_max", "frequency", "axial_mean", "speed_max")
 
 
 def turbine(cases=None):
@@ -157,6 +157,10 @@ def test_frequency_and_results(onshore):
 
 def test_derivatives(onshore):
     J = onshore.derivatives(OUTPUTS)
+    some = onshore.derivatives(["moment_spectral"], places=[2, 5])["moment_spectral", "diameter"]
+    expected = np.zeros_like(some)
+    expected[:, [2, 5]] = J["moment_spectral", "diameter"][:, [2, 5]]
+    np.testing.assert_allclose(some, expected, rtol=1e-12)
     T = onshore.tower
     x = dict(diameter=T.outer.copy(), thickness=T.t.copy(), nacelle=T.model.get("point_mass").ravel())
     rng = np.random.default_rng(1)
