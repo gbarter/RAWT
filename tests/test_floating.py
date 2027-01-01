@@ -1,6 +1,7 @@
 """Rigid platforms, moorings, and the response of floating turbines."""
 import json
 import os
+import warnings
 
 import numpy as np
 import openmdao.api as om
@@ -524,6 +525,9 @@ def test_against_openfast(panels):
         else:  # strips miss a part of the loads in waves
             limits = [0.02, 0.35, 0.28, 0.19] if U == "0" else [0.14, 0.08, 0.12, 0.19]
         assert np.all(np.abs(x - 1) < limits), (U, x)
+        lines = data["tension"]["cases"][U]
+        for k, name, limit in (("mean", "mean", 0.03), ("max", "largest", 0.05), ("std", "std", 0.3)):
+            np.testing.assert_allclose(r["tension_" + k][q] / 1e6, lines[name], rtol=limit, err_msg=U + " " + k)
 
 
 def compare_slow(a, data):
@@ -575,3 +579,41 @@ def test_direction_of_slow_forces():
     np.testing.assert_allclose(y[..., [1, 2, 3]], x[..., [0, 2, 4]] * [1, 1, -1], atol=0.03 * abs(x).max((0, 1))[[0, 2, 4]].max())
     with pytest.raises(ValueError, match="panels=True"):
         Floating(t, slow_forces=True, **COARSE)
+
+
+def test_tension_of_lines():
+    """At low frequencies the tension follows from the catenary, and in waves from the mass and drag of the line too."""
+    t = turbine("VolturnUS-S", outer_column=5165.3)
+    t.cases = [Case(14.0, turbulence="B", waves=[Waves(4.0, 9.0)])]
+    a = Floating(t, **COARSE)
+    r, lines, X = a.run(), a.lines, a.mean[0]
+    step = 1e-5
+    slope = np.array([(lines.tensions(X + step * e) - lines.tensions(X - step * e)) / (2 * step) for e in np.eye(6)]).T
+    still = np.stack([along @ K @ lines.fairlead_motion(i, X) for i in range(3) for K, along in [lines.at_fairlead(i, X)]])
+    size = np.abs(slope).max(0)
+    np.testing.assert_allclose(still[:, :3], slope[:, :3], atol=1e-5 * size[:3].max())  # rotations about a turned platform differ a little
+    np.testing.assert_allclose(still[:, 3:], slope[:, 3:], atol=0.03 * size[3:].max())
+    response = a.responses[0]
+    unit = np.broadcast_to(np.eye(6) + 0j, (len(response.w), 6, 6))
+    moving = response.dynamics_of_lines.tension(unit)
+    np.testing.assert_allclose(moving[0].real / size, still / size, atol=0.02)
+    at = np.argmin(np.abs(response.f - 0.2))
+    assert np.abs(moving[at, 0, 0]) > 3 * np.abs(still[0, 0])
+    assert np.all(r["tension_max"] > r["tension_mean"] + 2.5 * r["tension_std"]) and np.all(r["tension_mean"][0] > 1e6)
+    b = Floating(t, line_dynamics=False, **COARSE)
+    assert np.all(b.run(keep=False)["tension_std"] < r["tension_std"]) and not b.responses
+    np.testing.assert_allclose(b.derivatives(("platform_std",))["platform_std", "nacelle"], Floating(t, line_dynamics=False, **COARSE).derivatives(("platform_std",))["platform_std", "nacelle"])
+    with pytest.raises(NotImplementedError, match="tension_max"):
+        b.derivatives(("tension_max",))
+
+
+def test_unstable_platform():
+    """There is a warning if the controller excites the pitch motion of the platform, here because its feedback has the wrong sign."""
+    a, _ = as_in_openfast(["8", "14"])
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=".*unstable")
+        a.run()
+    a, _ = as_in_openfast(["14"])
+    a.turbine.control.float_kp *= -1
+    with pytest.warns(UserWarning, match=r"unstable with this controller: motion near 0\.0[23]"):
+        a.run()

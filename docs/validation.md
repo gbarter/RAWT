@@ -273,6 +273,17 @@ The moments are those at the foot of the tower. The statistical error of the ref
 The mean surge agrees within 0.8 m, the mean pitch within 0.06 degrees, and the mean heave within 0.05 m.
 The standard deviation of the speed of the rotor is 0.98, 1.08 and 1.05 times that of OpenFAST at 8, 14 and 20 m/s.
 
+Tension of the mooring lines at the platform, from other runs of the same model (three seeds, two at 20 m/s, and four with waves only), for the line against the wind, strips / panels:
+
+| Wind (m/s) | OpenFAST: mean, std., largest (MN) | mean | std. | largest |
+|---|---|---|---|---|
+| waves only | 2.42, 0.05, 2.56 | 0.99 / 0.99 | 1.12 / 1.07 | 1.00 / 1.00 |
+| 8 | 3.50, 0.34, 4.32 | 1.00 / 1.00 | 0.93 / 0.92 | 1.01 / 1.01 |
+| 14 | 3.50, 0.26, 4.22 | 1.00 / 1.00 | 1.08 / 1.08 | 1.03 / 1.04 |
+| 20 | 3.19, 0.12, 3.57 | 0.98 / 0.98 | 1.25 / 1.27 | 1.02 / 1.02 |
+
+The largest tension of the other two lines agrees within 3% too. The large deviation at 20 m/s is that of the surge. Slack lines and snap loads are outside of a linear model, and no storm has been compared.
+
 What the comparison showed:
 
 - **Strips or panels.** Strip theory is good for the slow motions in wind: its pitch and surge are as close as those of the panel method. In the band of the waves it is not good enough

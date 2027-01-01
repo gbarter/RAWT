@@ -473,5 +473,6 @@
   "tangential_drag": 0.4,
   "transverse_added_mass": 0.82,
   "tangential_added_mass": 0.27
- }
+ },
+ "tension": {"comment": "at the fairleads of the three lines (MN), from other runs of the same model: four seeds with waves only, three with wind, two at 20 m/s; largest in 600 s", "cases": {"0": {"mean": [2.416, 2.432, 2.432], "std": [0.04685, 0.06675, 0.06675], "largest": [2.558, 2.65, 2.65]}, "8": {"mean": [3.499, 2.114, 2.11], "std": [0.3455, 0.07744, 0.07165], "largest": [4.324, 2.297, 2.287]}, "14": {"mean": [3.502, 2.124, 2.095], "std": [0.258, 0.06822, 0.06288], "largest": [4.216, 2.318, 2.268]}, "20": {"mean": [3.19, 2.21, 2.139], "std": [0.1176, 0.06198, 0.05481], "largest": [3.57, 2.405, 2.306]}}}
 }
