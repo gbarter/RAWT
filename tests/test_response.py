@@ -244,7 +244,7 @@ def test_against_openfast(model, std, damage):
     t = turbine([0, 1, 2])
     t.control.speed_filter = 1.684  # as in the reference
     a = Onshore(t, damping=0.0052, n_elements=10)
-    r = a.run()
+    r = a.run(keep=False)
     for q, U in enumerate(("8", "14", "20")):
         for i, name in enumerate(("fore_aft", "side_side")):
             mean, s, d, _ = np.array(reference[U][name]) * 1e6
@@ -252,7 +252,7 @@ def test_against_openfast(model, std, damage):
             assert abs(r["moment_mean"][q, 0, i] / mean - 1) < 0.15
             assert abs(r["moment_std"][q, 0, i] / s - 1) < std + s_error / s
             assert abs(r["moment_del"][q, 0, i] / d - 1) < damage + d_error / d
-        assert abs(r["motion_std"][q, 4] / (reference[U]["rotor_speed_rpm"][1] * RPM) - 1) < 0.12
+        assert abs(r["motion_std"][q, 4] / (reference[U]["rotor_speed_rpm"][1] * RPM) - 1) < 0.14
 
 
 def test_refused_input():

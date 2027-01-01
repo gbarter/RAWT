@@ -1,5 +1,5 @@
 {
- "about": "IEA 15 MW turbine on a monopile, clamped at the sea floor, in OpenFAST 5.0.1 with ROSCO: averages of six seeds of 600 s (TurbSim, Kaimal, class B, shear exponent 0.12). Bending moments at the sea floor (mudline) and at the foot of the tower in MNm: mean, standard deviation, damage equivalent range (slope 4, 1 Hz), largest. Tower damping 6% in ElastoDyn, which for the whole structure is 0.78% of critical in the first modes and about 3.8% in the second ones.",
+ "about": "IEA 15 MW turbine on a monopile, clamped at the sea floor, in OpenFAST 5.0.1 with ROSCO: averages of six seeds of 600 s (TurbSim, Kaimal, class B, shear exponent 0.12). Bending moments at the sea floor (mudline) and at the foot of the tower in MNm: mean, standard deviation, damage equivalent range (slope 4, 1 Hz), largest. Tower damping 6% in ElastoDyn, which for the whole structure is 0.78% of critical in the first modes and about 3.8% in the second ones. pitch_share: part of the time with a pitch angle above 0.2 deg.",
  "models": {
   "waves": "parked, waves only, no wind",
   "rigid": "rigid blades, quasi-steady rotor aerodynamics",
@@ -13,6 +13,18 @@
   "8": {
    "height": 1.3,
    "period": 7.5
+  },
+  "10": {
+   "height": 1.6333,
+   "period": 7.7
+  },
+  "11": {
+   "height": 1.8,
+   "period": 7.8
+  },
+  "12": {
+   "height": 1.9667,
+   "period": 7.9
   },
   "14": {
    "height": 2.3,
@@ -126,6 +138,225 @@
    "acceleration_fa_ss": [
     0.0975,
     0.0873
+   ]
+  },
+  "10": {
+   "seeds": 6,
+   "mudline_fore_aft": [
+    297.0,
+    57.77,
+    82.34,
+    457.1
+   ],
+   "mudline_fore_aft_error": [
+    7.083,
+    3.185,
+    2.9,
+    9.35
+   ],
+   "mudline_side_side": [
+    22.96,
+    10.27,
+    25.79,
+    59.97
+   ],
+   "mudline_side_side_error": [
+    0.359,
+    0.215,
+    0.656,
+    1.245
+   ],
+   "tower_fore_aft": [
+    207.3,
+    42.05,
+    52.0,
+    313.2
+   ],
+   "tower_fore_aft_error": [
+    5.345,
+    2.473,
+    2.319,
+    5.66
+   ],
+   "tower_side_side": [
+    21.9,
+    6.786,
+    12.9,
+    42.28
+   ],
+   "tower_side_side_error": [
+    0.31,
+    0.165,
+    0.382,
+    0.728
+   ],
+   "rotor_speed_rpm": [
+    7.01,
+    0.614
+   ],
+   "rotor_speed_rpm_error": [
+    0.055,
+    0.052
+   ],
+   "pitch_deg": [
+    1.277,
+    2.115
+   ],
+   "pitch_deg_error": [
+    0.117,
+    0.132
+   ],
+   "pitch_share": [
+    0.346
+   ],
+   "pitch_share_error": [
+    0.034
+   ]
+  },
+  "11": {
+   "seeds": 6,
+   "mudline_fore_aft": [
+    285.4,
+    56.55,
+    86.8,
+    456.6
+   ],
+   "mudline_fore_aft_error": [
+    6.254,
+    1.417,
+    2.134,
+    4.084
+   ],
+   "mudline_side_side": [
+    25.76,
+    10.54,
+    27.05,
+    63.49
+   ],
+   "mudline_side_side_error": [
+    0.279,
+    0.23,
+    0.43,
+    0.962
+   ],
+   "tower_fore_aft": [
+    198.9,
+    40.62,
+    53.5,
+    315.5
+   ],
+   "tower_fore_aft_error": [
+    4.787,
+    1.121,
+    1.379,
+    2.355
+   ],
+   "tower_side_side": [
+    24.48,
+    6.756,
+    13.73,
+    46.63
+   ],
+   "tower_side_side_error": [
+    0.238,
+    0.207,
+    0.272,
+    1.316
+   ],
+   "rotor_speed_rpm": [
+    7.405,
+    0.404
+   ],
+   "rotor_speed_rpm_error": [
+    0.035,
+    0.037
+   ],
+   "pitch_deg": [
+    3.675,
+    2.883
+   ],
+   "pitch_deg_error": [
+    0.143,
+    0.14
+   ],
+   "pitch_share": [
+    0.727
+   ],
+   "pitch_share_error": [
+    0.021
+   ]
+  },
+  "12": {
+   "seeds": 6,
+   "mudline_fore_aft": [
+    247.5,
+    56.48,
+    88.92,
+    468.9
+   ],
+   "mudline_fore_aft_error": [
+    3.687,
+    1.719,
+    1.199,
+    9.443
+   ],
+   "mudline_side_side": [
+    26.81,
+    10.53,
+    27.29,
+    64.75
+   ],
+   "mudline_side_side_error": [
+    0.224,
+    0.253,
+    0.709,
+    1.022
+   ],
+   "tower_fore_aft": [
+    170.2,
+    40.4,
+    54.19,
+    318.6
+   ],
+   "tower_fore_aft_error": [
+    2.793,
+    1.371,
+    0.852,
+    10.2
+   ],
+   "tower_side_side": [
+    25.45,
+    6.591,
+    13.74,
+    48.01
+   ],
+   "tower_side_side_error": [
+    0.179,
+    0.214,
+    0.613,
+    0.685
+   ],
+   "rotor_speed_rpm": [
+    7.538,
+    0.24
+   ],
+   "rotor_speed_rpm_error": [
+    0.014,
+    0.016
+   ],
+   "pitch_deg": [
+    6.212,
+    2.618
+   ],
+   "pitch_deg_error": [
+    0.214,
+    0.149
+   ],
+   "pitch_share": [
+    0.941
+   ],
+   "pitch_share_error": [
+    0.019
    ]
   },
   "14": {
@@ -317,6 +548,225 @@
    "acceleration_fa_ss": [
     0.088,
     0.118
+   ]
+  },
+  "10": {
+   "seeds": 6,
+   "mudline_fore_aft": [
+    302.4,
+    59.74,
+    83.05,
+    450.0
+   ],
+   "mudline_fore_aft_error": [
+    7.607,
+    3.727,
+    2.594,
+    4.957
+   ],
+   "mudline_side_side": [
+    20.36,
+    9.913,
+    26.65,
+    54.75
+   ],
+   "mudline_side_side_error": [
+    0.199,
+    0.253,
+    0.593,
+    1.812
+   ],
+   "tower_fore_aft": [
+    210.9,
+    43.68,
+    53.68,
+    310.1
+   ],
+   "tower_fore_aft_error": [
+    5.717,
+    2.881,
+    2.221,
+    1.82
+   ],
+   "tower_side_side": [
+    19.99,
+    6.221,
+    11.85,
+    38.05
+   ],
+   "tower_side_side_error": [
+    0.185,
+    0.224,
+    0.589,
+    1.101
+   ],
+   "rotor_speed_rpm": [
+    7.023,
+    0.643
+   ],
+   "rotor_speed_rpm_error": [
+    0.056,
+    0.055
+   ],
+   "pitch_deg": [
+    1.226,
+    1.937
+   ],
+   "pitch_deg_error": [
+    0.129,
+    0.158
+   ],
+   "pitch_share": [
+    0.378
+   ],
+   "pitch_share_error": [
+    0.031
+   ]
+  },
+  "11": {
+   "seeds": 6,
+   "mudline_fore_aft": [
+    287.6,
+    57.13,
+    91.69,
+    462.6
+   ],
+   "mudline_fore_aft_error": [
+    5.844,
+    1.093,
+    2.153,
+    6.781
+   ],
+   "mudline_side_side": [
+    23.51,
+    10.74,
+    29.11,
+    62.71
+   ],
+   "mudline_side_side_error": [
+    0.348,
+    0.249,
+    0.413,
+    1.777
+   ],
+   "tower_fore_aft": [
+    200.1,
+    40.95,
+    57.13,
+    318.2
+   ],
+   "tower_fore_aft_error": [
+    4.481,
+    0.954,
+    1.431,
+    3.369
+   ],
+   "tower_side_side": [
+    22.86,
+    6.531,
+    13.2,
+    43.17
+   ],
+   "tower_side_side_error": [
+    0.298,
+    0.227,
+    0.393,
+    1.049
+   ],
+   "rotor_speed_rpm": [
+    7.427,
+    0.373
+   ],
+   "rotor_speed_rpm_error": [
+    0.037,
+    0.047
+   ],
+   "pitch_deg": [
+    3.75,
+    2.658
+   ],
+   "pitch_deg_error": [
+    0.122,
+    0.193
+   ],
+   "pitch_share": [
+    0.792
+   ],
+   "pitch_share_error": [
+    0.033
+   ]
+  },
+  "12": {
+   "seeds": 6,
+   "mudline_fore_aft": [
+    246.1,
+    56.91,
+    92.41,
+    450.0
+   ],
+   "mudline_fore_aft_error": [
+    3.266,
+    1.893,
+    2.772,
+    11.92
+   ],
+   "mudline_side_side": [
+    24.73,
+    10.98,
+    30.56,
+    64.91
+   ],
+   "mudline_side_side_error": [
+    0.217,
+    0.329,
+    0.669,
+    1.092
+   ],
+   "tower_fore_aft": [
+    168.6,
+    40.74,
+    58.24,
+    311.4
+   ],
+   "tower_fore_aft_error": [
+    2.462,
+    1.504,
+    2.237,
+    10.18
+   ],
+   "tower_side_side": [
+    23.94,
+    6.491,
+    13.73,
+    45.08
+   ],
+   "tower_side_side_error": [
+    0.164,
+    0.285,
+    0.662,
+    0.589
+   ],
+   "rotor_speed_rpm": [
+    7.545,
+    0.221
+   ],
+   "rotor_speed_rpm_error": [
+    0.014,
+    0.016
+   ],
+   "pitch_deg": [
+    6.364,
+    2.382
+   ],
+   "pitch_deg_error": [
+    0.199,
+    0.157
+   ],
+   "pitch_share": [
+    0.974
+   ],
+   "pitch_share_error": [
+    0.014
    ]
   },
   "14": {

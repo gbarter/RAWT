@@ -11,7 +11,7 @@ Questions and answers from 2026-12-30, before any integration work; blades and d
 | Power and energy | Only steady power at one wind speed. RotorSE already has that and the annual energy. |
 | Ultimate loads | Partly: the expected largest value in 10 minutes of turbulence and waves. No gusts, faults, shutdowns or breaking waves. |
 
-Against OpenFAST the largest loads are mostly within 15%, and up to about 30% too high near rated wind speed. Extreme turbulence, and storm wind on a parked rotor, have not been compared.
+Against OpenFAST the largest loads are mostly within 15%, also near rated wind speed on fixed foundations. Extreme turbulence, and storm wind on a parked rotor, have not been compared.
 
 ## 2. Which load cases?
 
@@ -93,7 +93,7 @@ The strain factors equal those of WISDEM. The bedplate stress agrees with WISDEM
 ### Limits
 
 - No starts, stops, emergency stops, faults or yaw error, which matter for drivetrains and partly for blades.
-- Where gusts reach stall or rated power, flapwise fatigue loads can be too high, by 43% in the worst case (3.4 MW turbine at 8 m/s), since RAWT assumes a normal distribution. With an exponent of 10 the damage at that speed is then far too high.
+- Where gusts reach stall or rated power, flapwise fatigue loads can be too high, by 31% in the worst case (3.4 MW turbine at 8 m/s), since RAWT assumes a normal distribution. With an exponent of 10 the damage at that speed is then far too high.
 - An error of 10% in the load is an error of 2.6 times in the damage with an exponent of 10, and 1.5 times with 4. Relative changes between designs are more reliable than the damage itself.
 - Torsion, flutter, buckling and adhesive joints are not covered. Three blades only.
 - Derivatives cover blade shape, mass, stiffness, pitch and the stress factors, with the tower and the mean loads on it constant. There are none of blade loads with respect to the tower.

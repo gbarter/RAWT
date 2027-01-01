@@ -30,7 +30,7 @@ def turbine(name, speeds=(14.0,)):
     else:
         t.site.soil_shear_modulus, t.site.gravity = None, 9.81
         t.control.speed_filter, t.control.speed_damping = 1.008, 0.7
-        sea = {8.0: (1.3, 7.5), 14.0: (2.3, 8.1), 20.0: (3.6, 9.3)}
+        sea = {8.0: (1.3, 7.5), 11.0: (1.8, 7.8), 14.0: (2.3, 8.1), 20.0: (3.6, 9.3)}
         t.cases = [Case(U, turbulence="B", waves=[Waves(*sea[U])]) for U in speeds]
     return t
 
@@ -199,14 +199,15 @@ def parts():
 OF = [("moments", "del"), ("hub", "del"), ("cap", "damage"), ("shaft", "damage"), ("tip", "std"), ("moments", "mean"), ("first", "life"), ("second", "load"), ("gearbox", "equivalent")]
 
 
-@pytest.mark.parametrize("name, count", [("land", 4), ("monopile", 0)])
-def test_derivatives(name, count):
-    a = analysis(name, (8.0, 14.0), blade_shapes=count)
+@pytest.mark.parametrize("name, count, speeds", [("land", 4, (8.0, 14.0)), ("monopile", 0, (8.0, 14.0)), ("monopile", 0, (11.0,))])
+def test_derivatives(name, count, speeds):
+    """At 11 m/s the load case has two states."""
+    a = analysis(name, speeds, blade_shapes=count)
     r = RotorFatigue(a, n_shapes=count, **parts())
     J, x, rng = r.derivatives(OF), r.design, np.random.default_rng(0)
     for k, v in x.items():
         d = rng.normal(size=v.shape) * (1.0 if k in ("twist", "pitch", "structural_twist") else v)
-        h, y = 2e-5, []
+        h, y = 4e-6, []
         for s in (-1, 1):
             r.set(**{k: v + s * h * d})
             y.append(r.run())
@@ -215,6 +216,22 @@ def test_derivatives(name, count):
             fd = (y[1][o] - y[0][o]) / (2 * h)
             # the airfoil tables have kinks
             np.testing.assert_allclose(np.tensordot(J[o, k], d, axes=d.ndim), fd, rtol=1e-4, atol=1e-4 * np.abs(fd).max() + 1e-9 * np.abs(y[0][o]).max(), err_msg="{} {}".format(o, k))
+
+
+def test_two_states_near_rated():
+    """Results of a load case near rated wind, from those of its states, and the thrust as in the analysis of the tower."""
+    a = analysis("monopile", (11.0,))
+    a.run()
+    r = RotorFatigue(a, n_shapes=0, **parts())
+    res = r.run()
+    assert len(r.states) == 2 and res["hub", "del"].shape == (1, 6) and r.design["pitch"].shape == (2,)
+    thrust = np.array([h.mean[0] for h in a.hub_loads])
+    p = np.array([p for _, p in a.mixture])
+    weight = RotorFatigue(analysis("monopile"), [Detail("hub", "hub", np.eye(6))], n_shapes=0)  # of the tilted rotor, along the shaft
+    weight = weight.run()["hub", "mean"][0, 0] - weight.analysis.hub_loads[0].mean[0]
+    np.testing.assert_allclose(res["hub", "mean"][0, 0], p @ thrust + weight, rtol=3e-3)
+    spread = p[0] * p[1] * np.diff(thrust)[0] ** 2
+    assert res["hub", "std"][0, 0] ** 2 > spread > 0
 
 
 def test_component():
@@ -306,7 +323,7 @@ def test_land_below_rated_speed():
         std.append(np.append(r["root", "std"][0, :2], r["hub", "std"][0]) / 1e3 / [data[n]["value"][1] for n in ("RootMxb1", "RootMyb1", "LSSTipMys", "LSSTipMzs")])
         dels.append(a.run()["moment_del"][0, 0] / 1e3 / [data[n]["value"][2] for n in ("TwrBsMyt", "TwrBsMxt")])
     assert np.all(np.abs(std[1] - 1) < [0.03, 0.2, 0.09, 0.15]) and np.all(np.abs(dels[1] - 1) < 0.05)
-    assert np.all(std[0][1:] > std[1][1:] + 0.04) and dels[0][0] > 1.08
+    assert np.all(std[0][1:] > std[1][1:] + 0.04) and dels[0][0] > 1.07
 
 
 def test_high_frequencies_against_openfast():

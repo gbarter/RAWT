@@ -268,7 +268,7 @@ Stage 4 is independent of stages 1 to 3 and can start at any time after stage 0.
 |---|---|
 | Resonance peaks not resolved, noisy gradients | Fine fixed grid and resolution check from stage 1 |
 | Rigid blades give wrong tower frequencies on large turbines | Measure in stages 1 and 2; bring blade modes forward if needed |
-| Linear rotor model is poor near rated wind speed | Compare each wind speed with OpenFAST; average over the wind distribution if needed |
+| Linear rotor model is poor near rated wind speed | Done for fixed foundations: average over the wind distribution, and two states close to rated, see `docs/validation.md`. Open for floating turbines |
 | Parametric meshes of intersecting members | Capped members first; strip theory remains available |
 | Green function accuracy after differentiation | Test derivatives against direct numerical integration |
 
