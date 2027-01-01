@@ -163,27 +163,38 @@ class Fixed:
         T.set(outer, t, now["nacelle"])
         self._result = None
 
-    def run(self):
+    def _solve(self, q):
+        """Response in a load case, and transfer functions, adjoint vectors and moments of its bending moments and motions."""
+        r = self._case(q)
+        h, y = r.bending()
+        m, s, v = r.moments_of(h)
+        hm, ym = r.motions()
+        mm, sm, vm = r.moments_of(hm)
+        r.bending_spectrum, r.motion_spectrum = s, sm
+        return r, (h, y, v, m), (hm, ym, vm, mm)
+
+    def run(self, keep=True):
         """Results by name.  Arrays have a row for each load case.
+
+        keep : also keep the response in each load case, with up to 1 GB for each of them.  Without it, `responses` is empty, and `derivatives` solves each case
+        once more.
 
         - moment_mean, moment_std, moment_del, moment_max (Nm): bending moments at `heights`, (case, height, 2), about y (fore-aft) and x
           (side-side).  moment_max is the expected largest size during `duration`.
+        - axial_mean (N): static axial force at `heights`, (case, height), positive for tension
         - motion_std (case, 7): see `Response.MOTIONS`, and acceleration_max (case, 2) at the top (m/s^2)
+        - speed_max (case,): expected largest speed of the rotor during `duration` (rad/s)
         - frequency (case, 4): of the tower (Hz)
         - mean: U, Omega, pitch, thrust, torque, power
         """
         if self._result is not None:
             return self._result
-        out = {k: [] for k in ("moment_mean", "moment_std", "moment_del", "moment_max", "motion_std", "acceleration_max", "frequency")}
+        out = {k: [] for k in ("moment_mean", "moment_std", "moment_del", "moment_max", "motion_std", "acceleration_max", "speed_max", "axial_mean", "frequency")}
         self._parts = []
         for q in range(len(self.operations)):
-            r = self._case(q)
-            h, y = r.bending()
-            m, s, v = r.moments_of(h)
-            hm, ym = r.motions()
-            mm, sm, vm = r.moments_of(hm)
-            self._parts.append((r, (h, y, v, m), (hm, ym, vm, mm)))
-            r.bending_spectrum, r.motion_spectrum = s, sm
+            part = self._solve(q)
+            r, m, mm = part[0], part[1][3], part[2][3]
+            self._parts.append(part if keep else None)
             mean = self.tower.mean_moments(q)
             std = np.sqrt(np.maximum(m[0], 0)).reshape(-1, 2)
             out["moment_mean"].append(mean)
@@ -191,62 +202,77 @@ class Fixed:
             out["moment_del"].append(statistics.damage_equivalent(m, self.slope).reshape(-1, 2))
             out["moment_max"].append(np.abs(mean) + std * statistics.peak_factor(m, self.duration).reshape(-1, 2))
             out["motion_std"].append(np.sqrt(np.maximum(mm[0], 0)))
-            out["acceleration_max"].append((np.sqrt(np.maximum(mm[0], 0)) * statistics.peak_factor(mm, self.duration))[2:4])
+            largest = np.sqrt(np.maximum(mm[0], 0)) * statistics.peak_factor(mm, self.duration)
+            out["acceleration_max"].append(largest[2:4])
+            out["speed_max"].append(self.operations[q].Omega * np.pi / 30 + largest[4])
+            out["axial_mean"].append(self.tower.mean_axial(q))
             out["frequency"].append(r.frequencies[: self.n_frequencies])
+            del r, part  # before the next case
         res = {k: np.array(x) for k, x in out.items()}
         res["operation"] = self.operations
-        self.responses = [p[0] for p in self._parts]
+        self.responses = [p[0] for p in self._parts] if keep else []
         self._result = res
         return res
 
     def derivatives(self, of=("moment_del", "moment_max", "motion_std"), cases=None):
         """Derivatives {(of, input): array (case, ..., input)} of results of `run`, with the inputs of `design`."""
-        res, T = self.run(), self.tower
+        res = self.run()
         J = {o: np.zeros(res[o].shape + (self._size() + self._later(),)) for o in of}
         for q in range(len(self.operations)) if cases is None else cases:
-            r, (h, y, v, m), (hm, ym, vm, mm) = self._parts[q]
-            for o in of:
-                kind = o.split("_")[-1]
-                if o == "moment_mean":
-                    w = np.zeros((2 * T.n, T.n, 6))
-                    e = np.arange(T.n)
-                    w[2 * e, e, 4], w[2 * e + 1, e, 5] = 1.0, -1.0
-                    J[o][q] = self._rows(q, [({"case{}.section_forces".format(q): x}, {}, None) for x in w]).reshape(J[o][q].shape)
-                elif o == "frequency":
-                    items = []
-                    for i, f in enumerate(res["frequency"][q]):
-                        W = np.outer(r.Phi[:, i], r.Phi[:, i]) / (8 * np.pi**2 * f)
-                        items.append(({"case{}.stiffness".format(q): W, "case{}.mass_matrix".format(q): -W * (2 * np.pi * f) ** 2}, {}, None))
-                    J[o][q] = self._rows(q, items)
-                elif self._more_derivatives(o, q, J[o]):
-                    pass
-                else:
-                    moment = o.startswith("moment")
-                    parts, M = ((h, y, v), m) if moment else ((hm, ym, vm), mm)
-                    std = np.sqrt(np.maximum(M[0], 0))
-                    with np.errstate(divide="ignore", invalid="ignore"):
-                        dstd = np.where(std > 0, 0.5 / std, 0.0)
-                    seeds = np.zeros_like(M)
-                    if kind == "std":
-                        seeds[0] = dstd
-                    elif kind == "del":
-                        seeds = statistics.damage_equivalent(M, self.slope, derivatives=True)[1]
-                    else:
-                        g, dg = statistics.peak_factor(M, self.duration, derivatives=True)
-                        seeds = std * dg
-                        seeds[0] += g * dstd
-                    if o == "acceleration_max":
-                        keep = np.zeros(7, bool)
-                        keep[2:4] = True
-                        seeds = seeds * keep
-                    mean = np.sign(res["moment_mean"][q]).ravel()
-                    items = r.adjoint(*parts, seeds, moment)
-                    if o == "moment_max":
-                        items = self._with_mean(items, q, mean)
-                    x = self._rows(q, items)
-                    J[o][q] = (x[2:4] if o == "acceleration_max" else x).reshape(J[o][q].shape)
+            self._add_derivatives(J, q, of, res)
         J = self._finish(J)
         return {(o, i): x for o in of for i, x in self._split(J[o]).items()}
+
+    def _add_derivatives(self, J, q, of, res):
+        """Set the rows of a load case in the derivatives of results."""
+        T = self.tower
+        part = self._parts[q] or self._solve(q)
+        r, (h, y, v, m), (hm, ym, vm, mm) = part
+        for o in of:
+            kind = o.split("_")[-1]
+            if o == "moment_mean":
+                w = np.zeros((2 * T.n, T.n, 6))
+                e = np.arange(T.n)
+                w[2 * e, e, 4], w[2 * e + 1, e, 5] = 1.0, -1.0
+                J[o][q] = self._rows(q, [({"case{}.section_forces".format(q): x}, {}, None) for x in w], response=r).reshape(J[o][q].shape)
+            elif o == "axial_mean":
+                w = np.zeros((T.n, T.n, 6))
+                w[np.arange(T.n), np.arange(T.n), 0] = 1.0
+                J[o][q] = self._rows(q, [({"case{}.section_forces".format(q): x}, {}, None) for x in w], response=r)
+            elif o == "frequency":
+                items = []
+                for i, f in enumerate(res["frequency"][q]):
+                    W = np.outer(r.Phi[:, i], r.Phi[:, i]) / (8 * np.pi**2 * f)
+                    items.append(({"case{}.stiffness".format(q): W, "case{}.mass_matrix".format(q): -W * (2 * np.pi * f) ** 2}, {}, None))
+                J[o][q] = self._rows(q, items, response=r)
+            elif self._more_derivatives(o, q, J[o]):
+                pass
+            else:
+                moment = o.startswith("moment")
+                parts, M = ((h, y, v), m) if moment else ((hm, ym, vm), mm)
+                std = np.sqrt(np.maximum(M[0], 0))
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    dstd = np.where(std > 0, 0.5 / std, 0.0)
+                seeds = np.zeros_like(M)
+                if kind == "std":
+                    seeds[0] = dstd
+                elif kind == "del":
+                    seeds = statistics.damage_equivalent(M, self.slope, derivatives=True)[1]
+                else:
+                    g, dg = statistics.peak_factor(M, self.duration, derivatives=True)
+                    seeds = std * dg
+                    seeds[0] += g * dstd
+                at = {"acceleration_max": [2, 3], "speed_max": [4]}.get(o)
+                if at:
+                    keep = np.zeros(7, bool)
+                    keep[at] = True
+                    seeds = seeds * keep
+                mean = np.sign(res["moment_mean"][q]).ravel()
+                items = r.adjoint(*parts, seeds, moment)
+                if o == "moment_max":
+                    items = self._with_mean(items, q, mean)
+                x = self._rows(q, items, response=r)
+                J[o][q] = (x[at] if at else x).reshape(J[o][q].shape)
 
     def _size(self):
         """Number of values of the design."""
@@ -266,9 +292,9 @@ class Fixed:
         """Set the derivatives of a result that only a class that builds on this one has.  Returns if that was done."""
         return False
 
-    def _rows(self, q, items):
+    def _rows(self, q, items, response=None):
         """Derivatives with respect to the design for items as those of `Response.adjoint`."""
-        r = self.responses[q]
+        r = response or self.responses[q]
         x, water = r.reverse(items)
         if len(self.tower.wet) and np.any(water):
             if not hasattr(r, "_by_design"):

@@ -764,8 +764,8 @@ class Floating(Fixed):
             weights[name] = weights[name] + self._rigid @ W @ self._rigid.T
             yield weights, other, dict(more, added_mass=-W, far=(scattering[k], radiation[k]), platform=on_platform[k])
 
-    def _rows(self, q, items, direct=None):
-        """As `Fixed._rows`.  direct: (item, 6 + number of values of the lines), further derivatives with respect to the mean position and to the lines."""
+    def _rows(self, q, items, direct=None, response=None):
+        """As `Fixed._rows`, for the responses of `run`.  direct: (item, 6 + number of values of the lines), further derivatives with respect to the mean position and to the lines."""
         T, P, X = self.tower, self.platform, self.mean[q]
         at = T.model.get("xyz")[0]
         case = "case{}.".format(q)

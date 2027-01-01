@@ -14,7 +14,7 @@ from rawt.omdao import TurbineResponse, TubeMass, TowerStress
 from rawt.fixed import Onshore
 
 EXAMPLES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "examples")
-OUTPUTS = ("moment_mean", "moment_std", "moment_del", "moment_max", "motion_std", "acceleration_max", "frequency")
+OUTPUTS = ("moment_mean", "moment_std", "moment_del", "moment_max", "motion_std", "acceleration_max", "frequency", "axial_mean", "speed_max")
 
 
 def turbine(cases=None):
@@ -115,7 +115,7 @@ def test_filters_of_the_controller():
     t = turbine()
     c = t.control
     make = lambda: Controller(c, t.rotor, 1.2, np.radians(c.pitch_angle[2]), 2e6, True)(np.array([1e-5, 0.5, 0.05, 1e3]))
-    c.float_kp = -9.0
+    c.float_kp, c.speed_filter, c.speed_damping = -9.0, None, None
     plain, _, rotation = make()
     np.testing.assert_allclose(rotation, 9j * np.array([1e-5, 0.5, 0.05, 1e3]))
     c.speed_filter = 0.5

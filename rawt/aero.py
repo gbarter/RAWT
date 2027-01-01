@@ -70,17 +70,18 @@ class RotorModel:
     """
 
     def __init__(self, turbine, n_azimuth=36, tower_shadow=True, skewed_wake=True):
-        import ccblade
+        from .solvers import Airfoil, Rotor
 
         r, b, s = turbine.rotor, turbine.rotor.blade, turbine.site
         self.rotor, self.site, self.turbine, self.n_azimuth, self.shadow = r, s, turbine, n_azimuth, tower_shadow
-        airfoils = [ccblade.Airfoil(b.alpha, cl, cd, cm, Re=b.Re, smoothing=(0.0, 0.0, 0.0)) for cl, cd, cm in zip(b.cl, b.cd, b.cm)]
-        self.bent = lambda radius, twist, Rtip, **curve: ccblade.Rotor(  # the same blades with another shape
+        airfoils = [Airfoil(b.alpha, cl, cd, cm, Re=b.Re, smoothing=(0.0, 0.0, 0.0)) for cl, cd, cm in zip(b.cl, b.cd, b.cm)]
+        self.bent = lambda radius, twist, Rtip, **curve: Rotor(  # the same blades with another shape
             radius, b.chord, twist, airfoils, b.Rhub, Rtip, r.n_blades, **curve, precone=r.precone, tilt=r.tilt, hub_height=r.hub_height, shear=s.shear,
             rho=s.rho_air, mu=s.mu_air, sound=s.sound, n_sector=max(4, 2 * r.n_blades), skewed_wake=skewed_wake)
         self.model = self.bent(b.r, b.twist, b.Rtip, precurve=b.precurve, precurve_tip=b.precurve_tip, presweep=b.presweep, presweep_tip=b.presweep_tip)
         self._geometry()
         self._best = None
+        self._power = {}  # at the points of the table of operation
 
     # ---- geometry, as in CCBlade ----
     def _geometry(self):
@@ -131,7 +132,7 @@ class RotorModel:
         P = lambda Omega, pitch: float(self.model.evaluate(U, Omega, pitch)["P"])
         rated = None if r.rated_power is None else r.rated_power / r.efficiency
         if r.U is not None:
-            Omega, pitch = np.interp(U, r.U, r.Omega), np.interp(U, r.U, r.pitch)
+            Omega, pitch = np.interp(U, r.U, r.Omega), self._pitch(U, P)
             full = pitch > self._fine + 0.5 and Omega > 0.99 * np.max(r.Omega)
             return Operation(U, float(Omega), float(pitch), bool(full), P(Omega, pitch))
         if r.rated_speed is None or rated is None:
@@ -147,6 +148,27 @@ class RotorModel:
                 raise ValueError("no pitch angle gives rated power at {:.1f} m/s".format(U))
             pitch, power = brentq(lambda x: P(Omega, x) - rated, grid[i[-1]], grid[i[-1] + 1], xtol=1e-10), rated
         return Operation(U, float(Omega), float(pitch), bool(full), power)
+
+    def _pitch(self, U, P):
+        """Pitch at a wind speed from the table of the turbine.
+
+        Above rated speed of the rotor it gives the power between that of the two points around it.  The pitch itself is no straight line between the points:
+        close above rated power it rises steeply, so that the power would be too high there.
+        """
+        r = self.rotor
+        pitch = float(np.interp(U, r.U, r.pitch))
+        if not r.U[0] < U < r.U[-1]:
+            return pitch
+        i = int(np.searchsorted(r.U, U)) - 1
+        low, high = sorted((float(r.pitch[i]), float(r.pitch[i + 1])))
+        if high - low < 1e-6 or min(r.Omega[i], r.Omega[i + 1]) < (1 - 1e-6) * np.max(r.Omega):
+            return pitch
+        for k in (i, i + 1):
+            if k not in self._power:
+                self._power[k] = float(self.model.evaluate(r.U[k], r.Omega[k], r.pitch[k])["P"])
+        target = np.interp(U, r.U[i:i + 2], [self._power[i], self._power[i + 1]])
+        error = lambda x: P(r.Omega[i], x) - target
+        return brentq(error, low, high, xtol=1e-10) if error(low) > 0 > error(high) else pitch
 
     # ---- linearization ----
     def with_gusts(self, op, sigma, follow, n=7):

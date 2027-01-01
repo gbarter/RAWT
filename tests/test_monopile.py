@@ -8,13 +8,14 @@ import pytest
 
 import rawt
 from rawt import sea
+from rawt.aero import RotorModel
 from rawt.fixed import Monopile, Onshore
 from rawt.omdao import TurbineResponse, TowerStress, TubeMass
 from rawt.soil import pile_springs
 from rawt.turbine import Case, Waves
 
 EXAMPLES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "examples")
-OUTPUTS = ("moment_mean", "moment_std", "moment_del", "moment_max", "motion_std", "acceleration_max", "frequency")
+OUTPUTS = ("moment_mean", "moment_std", "moment_del", "moment_max", "motion_std", "acceleration_max", "frequency", "axial_mean", "speed_max")
 
 
 def turbine(cases=None, **site):
@@ -246,3 +247,41 @@ def test_refused_input():
     t = turbine([0], depth=80.0)
     with pytest.raises(ValueError, match="does not reach"):
         Monopile(t)
+
+
+def test_layout():
+    """The number of elements stays when the heights change, for finite differences."""
+    a = Monopile(turbine([1]), n_elements=8, n_azimuth=6)
+    t = turbine([1])
+    t.tower.ends = t.tower.ends + np.array([[0, 0, 0], [0, 0, 9.0]])
+    t.rotor.hub_height += 9.0
+    b = Monopile(t, n_elements=a.tower.layout, n_azimuth=6)
+    assert b.tower.n == a.tower.n and b.tower.layout == a.tower.layout
+    with pytest.raises(ValueError, match="layout"):
+        Monopile(t, n_elements=[a.tower.layout[0] + [1], a.tower.layout[1]], n_azimuth=6)
+
+
+def test_without_keeping_the_responses():
+    """The same results and derivatives with less memory."""
+    a, b = (Monopile(turbine([0]), n_elements=6) for _ in range(2))
+    x, y = a.run(), b.run(keep=False)
+    assert len(a.responses) == 1 and not b.responses
+    for k in OUTPUTS:
+        np.testing.assert_array_equal(x[k], y[k])
+    J, K = a.derivatives(), b.derivatives()
+    for k in J:
+        np.testing.assert_allclose(K[k], J[k], rtol=1e-10, atol=1e-10 * np.abs(J[k]).max())
+
+
+def test_pitch_between_points_of_a_table():
+    """A coarse table of operation must not give more than rated power between its points."""
+    t = turbine([0])
+    exact = RotorModel(t)
+    at = [6.0, 9.0, 11.5, 14.0, 20.0, 25.0]
+    points = [exact.operation(U) for U in at]
+    t.rotor.U, t.rotor.Omega, t.rotor.pitch = np.array(at), np.array([p.Omega for p in points]), np.array([p.pitch for p in points])
+    table = RotorModel(t)
+    for U in (11.5, 12.0, 13.0, 17.0, 23.0):
+        x, y = table.operation(U), exact.operation(U)
+        np.testing.assert_allclose([x.pitch, x.power], [y.pitch, y.power], rtol=1e-6)
+    assert table.operation(8.0).pitch == np.interp(8.0, at, t.rotor.pitch)

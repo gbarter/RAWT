@@ -210,8 +210,10 @@ def _control(u):
     p, i = u["pitch_kp"], u["pitch_ki"]
     angle = array(p["pitch_angle"])
     # windIO: deg of pitch and Nm of torque per rpm of the generator
+    corner = number(u.get("lpf_frequency", 0.0)) or None  # rad/s
     return Control(angle, array(p["kp"]) * DEG / RPM, np.interp(angle, array(i["pitch_angle"]), array(i["ki"])) * DEG / RPM,
-                   number(u.get("gen_torque_kp", 0.0)) / RPM, number(u.get("gen_torque_ki", 0.0)) / RPM, fine_pitch=number(u.get("fine_pitch", 0.0)))
+                   number(u.get("gen_torque_kp", 0.0)) / RPM, number(u.get("gen_torque_ki", 0.0)) / RPM, fine_pitch=number(u.get("fine_pitch", 0.0)),
+                   constant_power=bool(number(u.get("constant_power", 0.0))), speed_filter=corner, speed_damping=number(u.get("lpf_damping", 0.0)) or None)
 
 
 def from_windio(d, options, n_sections=None):

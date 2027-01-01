@@ -67,11 +67,11 @@ class TowerModel:
         wind speed at hub height for the drag of the tower
     n_elements : int
         of the tower, at least; there are nodes at all positions where properties are given.  The elements of a pile are 60 / n_elements m long,
-        and 100 / n_elements m in the soil.
+        and 100 / n_elements m in the soil.  Or the `layout` of another model, to keep the number of elements when heights change.
     """
 
     def __init__(self, turbine, loads, wind, n_elements=20):
-        import gradframe
+        from .solvers import gradframe
 
         if turbine.tower is None or turbine.nacelle is None or turbine.rotor is None:
             raise ValueError("the model needs a tower, a rotor and the mass of the nacelle and rotor (option rna)")
@@ -86,9 +86,10 @@ class TowerModel:
         if self.soil and pile.ends[0, 2] >= -site.depth:
             raise ValueError("the pile does not reach into the soil: its tip is at {:g} m".format(pile.ends[0, 2]))
         xyz, blocks, low = [], [], []
-        for m in self.members:
+        self.layout = []  # for each member, the elements between positions with given properties
+        for k, m in enumerate(self.members):
             given = steps(m.s, 0.02 / np.linalg.norm(m.ends[1] - m.ends[0]))
-            s = self._nodes(m, given, n_elements)
+            s = self._nodes(m, given, n_elements[k] if isinstance(n_elements, list) else n_elements)
             blocks.append(interpolation(given, 0.5 * (s[1:] + s[:-1])))  # from given positions to elements
             low.append(interpolation(given, s[:-1]))  # at the lower end of each element, for stresses
             xyz.append(m.ends[0] + np.outer(s, m.ends[1] - m.ends[0]))
@@ -165,7 +166,14 @@ class TowerModel:
             if not self.soil:  # clamped at the sea floor
                 s = s[s >= cuts[1] - 1e-9]
             count = lambda a, b: (b - a) * size * n_elements / (60.0 if 0.5 * (a + b) > cuts[1] else 100.0)
-        parts = [max(1, int(np.ceil(count(a, b) - 1e-9))) for a, b in zip(s[:-1], s[1:])]
+        if isinstance(n_elements, list):
+            parts = list(n_elements)
+            if len(parts) != len(s) - 1:
+                raise ValueError("the layout of the {} has {} spans, not {}: a position with given properties passed the water line or the sea floor".format(
+                    m.name, len(parts), len(s) - 1))
+        else:
+            parts = [max(1, int(np.ceil(count(a, b) - 1e-9))) for a, b in zip(s[:-1], s[1:])]
+        self.layout.append(parts)
         return np.concatenate([np.linspace(a, b, k + 1)[:-1] for a, b, k in zip(s[:-1], s[1:], parts)] + [[s[-1]]])
 
     def section(self, outer, t):
@@ -250,6 +258,10 @@ class TowerModel:
         """Static bending moments (Nm) about y and x at the lower end of each element: (element, 2)."""
         f = self.model.static(case).section_forces[:, 0]
         return np.stack((f[:, 4], -f[:, 5]), axis=1)
+
+    def mean_axial(self, case):
+        """Static axial force (N) at the lower end of each element, positive for tension."""
+        return self.model.static(case).section_forces[:, 0, 0].copy()
 
     def frequencies(self, n=6, case=0):
         return self.model.modes(n, case=case)
