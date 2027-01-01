@@ -196,7 +196,7 @@ def parts():
         bearings=[Bearing("first", A, 5e6), Bearing("second", B, 5e6)], gearbox=Gearbox(), sections=SECTIONS)
 
 
-OF = [("moments", "del"), ("hub", "del"), ("cap", "damage"), ("shaft", "damage"), ("tip", "std"), ("moments", "mean"), ("first", "life"), ("second", "load"), ("gearbox", "equivalent")]
+OF = [("moments", "del"), ("moments", "max"), ("tip", "max"), ("hub", "del"), ("cap", "damage"), ("shaft", "damage"), ("tip", "std"), ("moments", "mean"), ("first", "life"), ("second", "load"), ("gearbox", "equivalent")]
 
 
 @pytest.mark.parametrize("name, count, speeds", [("land", 4, (8.0, 14.0)), ("monopile", 0, (8.0, 14.0)), ("monopile", 0, (11.0,))])
@@ -232,6 +232,39 @@ def test_two_states_near_rated():
     np.testing.assert_allclose(res["hub", "mean"][0, 0], p @ thrust + weight, rtol=3e-3)
     spread = p[0] * p[1] * np.diff(thrust)[0] ** 2
     assert res["hub", "std"][0, 0] ** 2 > spread > 0
+
+
+def test_many_places_at_the_hub():
+    """With many stresses the spectra are those of the loads, with the same results and derivatives."""
+    a = analysis("monopile", (11.0,))
+    f = np.random.default_rng(0).normal(size=(30, 6))
+    of = [("d", k) for k in ("del", "mean", "max")]
+    many, few = RotorFatigue(a, [Detail("d", "hub", f)], n_shapes=0), RotorFatigue(a, [Detail("d", "hub", f[:5])], n_shapes=0)
+    x, y, J, K = many.run(), few.run(), many.derivatives(of), few.derivatives(of)
+    for o in of:
+        np.testing.assert_allclose(x[o][:, :5], y[o], rtol=1e-9)
+        np.testing.assert_allclose(J[o, "d"][:, :5, :5], K[o, "d"], rtol=1e-7, atol=1e-7 * np.abs(K[o, "d"]).max())
+        np.testing.assert_allclose(J[o, "chord"][:, :5], K[o, "chord"], rtol=1e-7, atol=1e-7 * np.abs(K[o, "chord"]).max())
+
+
+def test_largest_value_and_memory():
+    """The largest value of the moments at the hub is near that of the same signal in time, and the responses need not be kept."""
+    a = analysis("monopile", (14.0,))
+    r = RotorFatigue(a, [Detail("hub", "hub", np.eye(6)[:1])], n_shapes=0)
+    res, c = r.run(), r._last
+    f, S = c.f, c.spectrum.value[:, 0]
+    rng, n, dt = np.random.default_rng(0), 6000, 0.1
+    g = np.fft.rfftfreq(n, dt)
+    size, top = np.sqrt(np.interp(g, f, S, 0, 0) * n / (2 * dt)), []
+    for _ in range(200):
+        x = np.fft.irfft(size * (rng.normal(size=len(g)) + 1j * rng.normal(size=len(g))) / np.sqrt(2), n)
+        top.append(x.max())
+    regular = np.sqrt(2 * np.sum(np.abs(c.lines.value[0, 1:]) ** 2) / 2)
+    np.testing.assert_allclose(res["hub", "max"][0, 0], res["hub", "mean"][0, 0] + np.mean(top) + regular, rtol=0.03)
+    b = analysis("monopile", (14.0,))
+    b.run(keep=False)
+    again = RotorFatigue(b, [Detail("hub", "hub", np.eye(6)[:1])], n_shapes=0).run()
+    np.testing.assert_allclose(again["hub", "del"], res["hub", "del"], rtol=1e-12)
 
 
 def test_component():

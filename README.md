@@ -103,6 +103,7 @@ a = Onshore(turbine, blade_shapes=4, multiples=8)         # or Monopile, Floatin
 f = RotorFatigue(a, details, bearings, Gearbox(), sections=(0.0, 0.5))
 r = f.run()
 r["root", "del"], r["root", "damage"]                     # damage equivalent loads in each load case, and damage in the lifetime
+r["root", "max"]                                          # largest load in 10 minutes in each load case, also for the deflection of a tip
 r["bearing 1", "life"], r["gearbox", "equivalent"]        # years, Nm
 J = f.derivatives([("root", "damage")])                   # exact, with respect to chord, twist, mass and stiffness of the blade, pitch and the factors
 ```
@@ -110,7 +111,8 @@ J = f.derivatives([("root", "damage")])                   # exact, with respect 
 A `Detail` is a stress, or a load, as a sum of loads at the hub (bedplate), in the turning shaft or in sections of a blade. The factors come from a model of the part. `rawt.wisdem` makes them from results of WISDEM for spar caps, trailing edges
 and the bedplate, and `shaft_factors` for a shaft. Included: weight of the blades, wind shear and tower shadow, which repeat with each revolution, together with turbulence and the motion of tower and controller; mean stress of laminates; life of
 bearings (ISO 281) and an equivalent torque for gears (ISO 6336). `rawt.omdao.RotorFatigue` is the OpenMDAO component, and `examples/rotor_fatigue.py` an example, which takes about a minute.
-Strengths and S-N curves are inputs that RAWT cannot check.
+Strengths and S-N curves are inputs that RAWT cannot check. Safety factors can be part of them, and `Detail.mean_factor` is a separate one for the mean strain.
+The largest load is the mean, plus that of the random part, plus the amplitude of the part that repeats, as if they came together. It has not been compared with OpenFAST.
 Not included: torsion of the blades, dynamic inflow, starts, stops, faults and yaw error. It needs three blades. The derivatives with respect to the blades keep the tower, and the mean thrust on it, constant.
 Loads of the rotor are averages over the distribution of the wind at the blades (`average_wind=False`: at the mean wind only), with a correction for the skewed wake of a tilted rotor (`skewed_wake=False` leaves it out).
 `rawt.deflection.BentBlade` finds the mean shape of the bent and twisted blades in balance with their loads, see `docs/blade_deflection.md`; the fatigue analysis does not use it.

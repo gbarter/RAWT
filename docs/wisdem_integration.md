@@ -1,6 +1,6 @@
 # Using RAWT with WISDEM
 
-Questions and answers from 2026-12-30, before any integration work; blades and drivetrain updated on 2026-12-31. Nothing here is decided. WISDEM means its branch `analytic-derivatives`. Accuracy is from `validation.md`.
+Questions and answers from 2026-12-30, before any integration work; blades and drivetrain updated on 2026-12-31. WISDEM means its branch `analytic-derivatives`. Since then turbines on land and on monopiles have been connected on WISDEM's branch `rawt`, with fatigue of blades, main shaft and bedplate; its documentation describes the result, and the sections here are the background. Accuracy is from `validation.md`.
 
 ## 1. What can RAWT be used for?
 
@@ -72,7 +72,7 @@ Ways to save time:
 
 ## 6. Fatigue of blades and drivetrain
 
-Written on 2026-12-31, in RAWT only: nothing in WISDEM has changed. Accuracy is in `validation.md`, *Blades and drivetrain*.
+Written on 2026-12-31, before the integration. Accuracy is in `validation.md`, *Blades and drivetrain*.
 
 | Part | What RAWT finds | What it needs from WISDEM |
 |---|---|---|
@@ -96,7 +96,7 @@ The strain factors equal those of WISDEM. The bedplate stress agrees with WISDEM
 - Where gusts reach stall or rated power, flapwise fatigue loads can be too high, by 31% in the worst case (3.4 MW turbine at 8 m/s), since RAWT assumes a normal distribution. With an exponent of 10 the damage at that speed is then far too high.
 - An error of 10% in the load is an error of 2.6 times in the damage with an exponent of 10, and 1.5 times with 4. Relative changes between designs are more reliable than the damage itself.
 - Torsion, flutter, buckling and adhesive joints are not covered. Three blades only.
-- Derivatives cover blade shape, mass, stiffness, pitch and the stress factors, with the tower and the mean loads on it constant. There are none of blade loads with respect to the tower.
+- Derivatives cover blade shape, mass, stiffness, pitch and the stress factors, with the tower and the mean loads on it constant. There are none of blade loads with respect to the tower. Their effect is small: a tower wall that is 10% thicker, or a nacelle that is 10% heavier, changes the fatigue of blades and shaft and the deflection of the tip by less than 0.3%.
 - WISDEM does not use its S-N data (`wohler_exp`, `wohler_intercept`) now, so the values in turbine files have to be checked first.
 - In WISDEM's model of the 3.4 MW turbine the second bearing is at the axis of the tower and takes all moments, so tilting moments cause no stress in the bedplate.
 
