@@ -266,25 +266,31 @@ Ratios of RAWT to OpenFAST, strips / panels:
 |---|---|---|---|---|---|---|---|---|
 | waves only | 0.98 / 1.00 | 0.82 / 1.02 | 0.54 / 1.00 | 0.68 / 0.99 | 0.75 / 0.99 | 0.84 / 1.02 | | |
 | 8 | 0.93 / 0.93 | 0.81 / 0.93 | 0.99 / 0.99 | 1.01 / 1.01 | 1.07 / 1.08 | 1.15 / 1.14 | 1.07 / 1.09 | 1.03 / 1.07 |
-| 14 | 1.19 / 1.19 | 0.85 / 1.02 | 1.02 / 1.04 | 1.03 / 1.08 | 1.07 / 1.15 | 1.08 / 1.10 | 1.02 / 1.03 | 0.98 / 1.01 |
-| 20 | 1.18 / 1.18 | 0.78 / 0.96 | 0.94 / 0.97 | 0.94 / 1.08 | 0.95 / 1.11 | 0.94 / 1.02 | 0.93 / 0.94 | 0.89 / 0.93 |
+| 14 | 1.09 / 1.09 | 0.85 / 1.02 | 0.90 / 0.92 | 0.94 / 0.99 | 1.02 / 1.10 | 1.03 / 1.06 | 1.02 / 1.03 | 0.98 / 1.01 |
+| 20 | 1.17 / 1.17 | 0.78 / 0.96 | 0.93 / 0.96 | 0.93 / 1.07 | 0.95 / 1.10 | 0.94 / 1.02 | 0.93 / 0.94 | 0.89 / 0.93 |
 
 The moments are those at the foot of the tower. The statistical error of the reference is 4 to 9% for surge and pitch, 1 to 7% fore-aft, and 6 to 14% side-side.
 The mean surge agrees within 0.8 m, the mean pitch within 0.06 degrees, and the mean heave within 0.05 m.
-The standard deviation of the speed of the rotor is 0.98, 1.08 and 1.05 times that of OpenFAST at 8, 14 and 20 m/s.
+The standard deviation of the speed of the rotor is 0.98, 0.97 and 1.04 times that of OpenFAST at 8, 14 and 20 m/s.
 
 **Close to rated wind speed** the turbine changes between torque and pitch control, as on a monopile, but the platform moves too slowly to follow. Two separate states with their own mean
 positions would be wrong. `response.MixedDynamics` has the loads of both states at once: each with its share of the time and its own changes of the wind, and the jump between their mean thrusts. The
-damping by the motion is the average of both. Nothing is fitted. Ratios of RAWT (strips) to OpenFAST with three seeds, with one linear model → with both states:
+damping by the motion is the average of both.
+
+Above rated power the torque is at its limit, but in OpenFAST it falls below 99% of it during 52%, 31% and 9% of the time at 11, 12 and 14 m/s. ROSCO's torque control takes over when the
+speed of the rotor is below what it aims for, and its smoother of the setpoint puts that close to rated speed if the pitch angle is close to its lower limit. Torque and pitch then both act
+on the speed, which moves the pitch angle less and damps the platform. `control.Controller` has this as a part of the gain of the torque control, and `Fixed._torque_share` finds the
+part from the turbulence and the distance to the limit: 0.49, 0.38 and 0.25 in the state above rated at 10, 11 and 12 m/s, and 0.10 at 14 m/s. In OpenFAST it is about 0.48, 0.30, 0.24 and 0.09.
+Nothing is fitted. Ratios of RAWT (strips) to OpenFAST with three seeds, with one linear model → with both states → also with the torque control:
 
 | Wind (m/s) | surge, std. | pitch, std. | fore-aft moment, std. | fore-aft fatigue | fore-aft, largest |
 |---|---|---|---|---|---|
-| 10 | 1.39 → 1.22 | 1.69 → 1.28 | 1.77 → 1.30 | 1.48 → 1.29 | 1.38 → 1.17 |
-| 11 | 2.28 → 1.31 | 3.67 → 1.55 | 3.40 → 1.49 | 2.86 → 1.42 | 1.86 → 1.30 |
-| 12 | 1.42 → 1.16 | 1.93 → 1.39 | 1.87 → 1.38 | 1.72 → 1.36 | 1.51 → 1.30 |
+| 10 | 1.39 → 1.22 → 1.06 | 1.69 → 1.28 → 1.07 | 1.77 → 1.30 → 1.12 | 1.48 → 1.29 → 1.17 | 1.38 → 1.17 → 1.13 |
+| 11 | 2.28 → 1.31 → 0.97 | 3.67 → 1.55 → 0.97 | 3.40 → 1.49 → 1.01 | 2.86 → 1.42 → 1.09 | 1.86 → 1.30 → 1.13 |
+| 12 | 1.42 → 1.16 → 0.93 | 1.93 → 1.39 → 0.98 | 1.87 → 1.38 → 1.02 | 1.72 → 1.36 → 1.11 | 1.51 → 1.30 → 1.15 |
 
-With panels the ratios are up to 0.06 larger. The mean surge and pitch agree within 7%. What remains is on the safe side, but fatigue close to rated wind speed is still 30 to 40% too high. RAWT adds the loads of the states as if they were independent, while in OpenFAST a gust across rated
-wind lowers the thrust after it has raised it. This is the likely reason, but it has not been tested.
+With panels, fatigue is 1.22, 1.15 and 1.18 times that of OpenFAST. The mean surge and pitch agree within 8%. The standard deviation of the speed of the rotor is 7 to 26% too low. The turbines on land
+and on the monopile change by 2% or less at the tower, since there is little motion to damp.
 
 Tension of the mooring lines at the platform, from other runs of the same model (three seeds, two at 20 m/s, and four with waves only), for the line against the wind, strips / panels:
 

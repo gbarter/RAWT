@@ -513,7 +513,7 @@ def test_against_openfast(panels):
         c = data["cases"][U]
         mean, std = r["platform_mean"][q] * degrees, r["platform_std"][q] * degrees
         assert abs(mean[0] - c["motion_mean"][0]) < 1.2 and abs(mean[2] - c["motion_mean"][2]) < 0.08 and abs(mean[4] - c["motion_mean"][4]) < 0.25
-        limits = (0.22, 0.08, 0.10) if panels else (0.22, 0.24, 0.07 if U != "0" else 0.47)
+        limits = (0.22, 0.08, 0.10) if panels else (0.22, 0.24, 0.11 if U != "0" else 0.47)
         for i, limit in zip((0, 2, 4), limits):
             assert abs(std[i] / c["motion_std"][i] - 1) < limit, (U, i)
         if U != "0":
@@ -621,7 +621,8 @@ def test_unstable_platform():
 
 
 def test_close_to_rated_wind():
-    """The turbine changes between torque and pitch control while the platform moves.  One linear model for 11 m/s gives 2.3 times the surge and 2.9 times the fatigue of OpenFAST."""
+    """The turbine changes between torque and pitch control while the platform moves.  One linear model for 11 m/s gives 2.3 times the surge and 2.9 times the fatigue of OpenFAST.  Without the
+    torque control above rated power the two states give up to 1.4 times the fatigue."""
     speeds = ["10", "11", "12"]
     a, data = as_in_openfast(speeds)
     r = a.run()
@@ -630,9 +631,14 @@ def test_close_to_rated_wind():
         np.testing.assert_allclose(r["platform_mean"][q, [0, 4]] * degrees, c["mean"], rtol=0.08, err_msg=U)
         std = r["platform_std"][q, [0, 4]] * degrees / c["std"]
         moment = np.array([r["moment_" + k][q, 0, 0] for k in ("mean", "std", "del", "max")]) / 1e6 / c["fore_aft"]
-        assert np.all((1.0 < std) & (std < [1.4, 1.65])), (U, std)  # on the safe side
-        assert np.all((np.array([0.97, 1.1, 1.1, 1.05]) < moment) & (moment < [1.08, 1.6, 1.5, 1.4])), (U, moment)
-        assert abs(r["motion_std"][q, 4] * 30 / np.pi / c["rotor_speed_std"] - 1) < 0.22, U
+        assert np.all(np.abs(std - 1) < 0.1), (U, std)
+        assert np.all((0.97 < moment) & (moment < [1.08, 1.15, 1.2, 1.17])), (U, moment)
+        assert abs(r["motion_std"][q, 4] * 30 / np.pi / c["rotor_speed_std"] - 1) < 0.28, U
+    # lower limit of the pitch angle in ROSCO's table, and part of the time in OpenFAST with less than 99% of the rated torque although the pitch angle is above this limit
+    for U, limit in ((11.0, 3.38), (12.0, 4.61), (14.0, 6.85)):
+        assert abs(np.degrees(a.rotor.lowest_pitch(a.rotor.operation(U))) - limit) < 0.05
+    shares = [a._together[q][0][1][1].torque_share for q in range(3)]
+    np.testing.assert_allclose(shares, [0.48, 0.30, 0.24], atol=0.09)
 
 
 def test_derivatives_close_to_rated_wind():
