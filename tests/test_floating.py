@@ -650,3 +650,41 @@ def test_derivatives_close_to_rated_wind():
     analysis = a, OUTPUTS, a.derivatives(OUTPUTS), a.design
     for group in ("diameter", "nacelle", "outer", "mooring_length"):
         test_derivatives(analysis, group)
+
+
+def test_cases_in_parallel():
+    """Exactly the same results and derivatives with several load cases at the same time."""
+    res, J = [], []
+    for workers in (1, 3):
+        t = turbine("VolturnUS-S", outer_column=5165.3)
+        t.cases = [Case(U, turbulence="B", waves=[Waves(3.0, 9.0)]) for U in (8.0, 11.0, 16.0)]
+        a = Floating(t, workers=workers, **COARSE)
+        res.append(a.run(keep=False))
+        J.append(a.derivatives(("moment_del", "platform_std")))
+    for x, y in (res, J):
+        for k in x:
+            if k != "operation":
+                np.testing.assert_array_equal(x[k], y[k], err_msg=str(k))
+
+
+def test_same_rotor_in_another_analysis():
+    """The states of the rotor come from a similar analysis only if the rotor has the same loads, and the results are exactly the same."""
+
+    def make(like=None, wall=1.0, chord=1.0, top=1.0):
+        t = turbine("VolturnUS-S", outer_column=5165.3)
+        t.cases = [Case(U, turbulence="B", waves=[Waves(3.0, 9.0)]) for U in (11.0, 16.0)]
+        t.tower.t, t.tower.outer, t.rotor.blade.chord = wall * t.tower.t, top * t.tower.outer, chord * t.rotor.blade.chord
+        t.control.float_filter = 0.2 * wall
+        for m in t.part("platform"):
+            m.t = wall * m.t
+        return Floating(t, like=like, **COARSE | dict(tower_shadow=True))
+
+    first = make()
+    first.run(keep=False)
+    for changes, same in ((dict(wall=1.01), True), (dict(chord=1.01), False), (dict(top=1.01), False)):
+        a, b = make(like=first, **changes), make(**changes)
+        assert (a.rotor is first.rotor) == same
+        x, y = a.run(keep=False), b.run(keep=False)
+        for k in x:
+            if k != "operation":
+                np.testing.assert_array_equal(x[k], y[k], err_msg=k)

@@ -400,3 +400,18 @@ def test_refused_input():
     a.turbine.rotor.blade.structure = None
     with pytest.raises(ValueError, match="option blade"):
         RotorFatigue(a, [Detail("x", "hub", np.eye(6))])
+
+
+def test_cases_in_parallel():
+    """Exactly the same results and derivatives with several load cases at the same time, also with two states in one of them."""
+    of, out = [("d", "damage"), ("d", "max")], []
+    for workers in (1, 3):
+        a = analysis("monopile", (8.0, 11.0, 14.0))
+        a.workers = workers
+        r = RotorFatigue(a, [Detail("d", "hub", np.eye(6)[3:5], slope=4.0, resistance=1e8)], n_shapes=0)
+        out.append((a.run(keep=False), a.derivatives(("moment_del", "moment_max")), r.run(), r.derivatives(of)))
+    assert len(a.mixture) > 3
+    for x, y in zip(*out):
+        for k in x:
+            if k != "operation":
+                np.testing.assert_array_equal(x[k], y[k], err_msg=str(k))
