@@ -471,10 +471,11 @@ def as_in_openfast(cases, **options):
     """The VolturnUS-S with a tower that does not twist, and with the tower, the mass of the platform, the drag and the controller of the OpenFAST model; docs/validation.md explains the differences."""
     with open(os.path.join(EXAMPLES, "..", "tests", "data", "openfast_volturnus.json")) as f:
         data = json.load(f)
+    sea = data["sea"] | data["near_rated"]
     t = turbine("VolturnUS-S", outer_column=5165.3)
     t.nacelle = rawt.read(os.path.join(EXAMPLES, "IEA-15-240-RWT.yaml"), os.path.join(EXAMPLES, "monopile.yaml")).nacelle
     t.cases = [Case(float(U) or 0.01, turbulence="B" if U != "0" else 0.0, status="operating" if U != "0" else "parked",
-                    waves=[Waves(data["sea"][U]["height"], data["sea"][U]["period"])]) for U in cases]
+                    waves=[Waves(sea[U]["height"], sea[U]["period"])]) for U in cases]
     tower, given = t.tower, data["tower"]
     z = tower.ends[0, 2] + tower.s * (tower.ends[1, 2] - tower.ends[0, 2])
     inner = tower.outer - 2 * tower.t
@@ -617,3 +618,29 @@ def test_unstable_platform():
     a.turbine.control.float_kp *= -1
     with pytest.warns(UserWarning, match=r"unstable with this controller: motion near 0\.0[23]"):
         a.run()
+
+
+def test_close_to_rated_wind():
+    """The turbine changes between torque and pitch control while the platform moves.  One linear model for 11 m/s gives 2.3 times the surge and 2.9 times the fatigue of OpenFAST."""
+    speeds = ["10", "11", "12"]
+    a, data = as_in_openfast(speeds)
+    r = a.run()
+    for q, U in enumerate(speeds):
+        c, degrees = data["near_rated"][U], np.array([1, 180 / np.pi])
+        np.testing.assert_allclose(r["platform_mean"][q, [0, 4]] * degrees, c["mean"], rtol=0.08, err_msg=U)
+        std = r["platform_std"][q, [0, 4]] * degrees / c["std"]
+        moment = np.array([r["moment_" + k][q, 0, 0] for k in ("mean", "std", "del", "max")]) / 1e6 / c["fore_aft"]
+        assert np.all((1.0 < std) & (std < [1.4, 1.65])), (U, std)  # on the safe side
+        assert np.all((np.array([0.97, 1.1, 1.1, 1.05]) < moment) & (moment < [1.08, 1.6, 1.5, 1.4])), (U, moment)
+        assert abs(r["motion_std"][q, 4] * 30 / np.pi / c["rotor_speed_std"] - 1) < 0.22, U
+
+
+def test_derivatives_close_to_rated_wind():
+    t = turbine("VolturnUS-S", outer_column=5165.3)
+    t.cases = [Case(11.0, turbulence="B", waves=[Waves(2.0, 8.0, heading=20.0)])]
+    a = Floating(t, **COARSE)
+    a.run()
+    assert len(a._together) == 1
+    analysis = a, OUTPUTS, a.derivatives(OUTPUTS), a.design
+    for group in ("diameter", "nacelle", "outer", "mooring_length"):
+        test_derivatives(analysis, group)

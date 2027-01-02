@@ -273,6 +273,19 @@ The moments are those at the foot of the tower. The statistical error of the ref
 The mean surge agrees within 0.8 m, the mean pitch within 0.06 degrees, and the mean heave within 0.05 m.
 The standard deviation of the speed of the rotor is 0.98, 1.08 and 1.05 times that of OpenFAST at 8, 14 and 20 m/s.
 
+**Close to rated wind speed** the turbine changes between torque and pitch control, as on a monopile, but the platform moves too slowly to follow. Two separate states with their own mean
+positions would be wrong. `response.MixedDynamics` has the loads of both states at once: each with its share of the time and its own changes of the wind, and the jump between their mean thrusts. The
+damping by the motion is the average of both. Nothing is fitted. Ratios of RAWT (strips) to OpenFAST with three seeds, with one linear model → with both states:
+
+| Wind (m/s) | surge, std. | pitch, std. | fore-aft moment, std. | fore-aft fatigue | fore-aft, largest |
+|---|---|---|---|---|---|
+| 10 | 1.39 → 1.22 | 1.69 → 1.28 | 1.77 → 1.30 | 1.48 → 1.29 | 1.38 → 1.17 |
+| 11 | 2.28 → 1.31 | 3.67 → 1.55 | 3.40 → 1.49 | 2.86 → 1.42 | 1.86 → 1.30 |
+| 12 | 1.42 → 1.16 | 1.93 → 1.39 | 1.87 → 1.38 | 1.72 → 1.36 | 1.51 → 1.30 |
+
+With panels the ratios are up to 0.06 larger. The mean surge and pitch agree within 7%. What remains is on the safe side, but fatigue close to rated wind speed is still 30 to 40% too high. RAWT adds the loads of the states as if they were independent, while in OpenFAST a gust across rated
+wind lowers the thrust after it has raised it. This is the likely reason, but it has not been tested.
+
 Tension of the mooring lines at the platform, from other runs of the same model (three seeds, two at 20 m/s, and four with waves only), for the line against the wind, strips / panels:
 
 | Wind (m/s) | OpenFAST: mean, std., largest (MN) | mean | std. | largest |

@@ -1,5 +1,9 @@
 {
  "about": "IEA 15 MW turbine on the VolturnUS-S platform in OpenFAST 5.0.1 with ROSCO: MoorDyn, first-order loads from WAMIT, flexible blades, dynamic inflow, unsteady airfoils (TurbSim, Kaimal, class B, shear exponent 0.12). Records of 1200 s (waves only: 2000 s) after 300 s. Platform motion (surge, sway, heave in m; roll, pitch, yaw in degrees): mean and standard deviation. Bending moments at the foot of the tower in MNm: mean, standard deviation, damage equivalent range (slope 4, 1 Hz), and the mean of the largest value in 600 s. Controller of ROSCO in the units of rawt.Control; standard deviation of the speed of the rotor in rpm. The drag of the platform depends on its own velocity (diagonal of AddBQuad in HydroDyn). Damping of the tower: ElastoDyn's 1% refers to the frequency of each of its shapes for the tower alone, 1.25 and 4.0 Hz.",
+ "near_rated": {"about": "Close to rated wind speed, 10.6 m/s: three seeds of 1200 s. Mean and standard deviation of surge (m) and pitch (degrees), fore-aft moment as in cases, standard deviation of the speed of the rotor (rpm)",
+  "10": {"height": 1.6, "period": 7.7, "mean": [18.68, 3.904], "std": [2.485, 0.634], "fore_aft": [315.2, 50.1, 72.5, 444.9], "rotor_speed_std": 0.549},
+  "11": {"height": 1.8, "period": 7.8, "mean": [18.15, 3.733], "std": [2.710, 0.706], "fore_aft": [301.2, 54.9, 82.6, 444.8], "rotor_speed_std": 0.497},
+  "12": {"height": 2.0, "period": 7.9, "mean": [17.33, 3.432], "std": [3.174, 0.812], "fore_aft": [276.8, 61.9, 90.2, 429.4], "rotor_speed_std": 0.324}},
  "sea": {
   "0": {
    "height": 6.0,
